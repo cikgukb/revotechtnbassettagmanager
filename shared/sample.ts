@@ -10,6 +10,20 @@ const data = streetData as unknown as { source: string; groups: SampleGroup[]; s
 
 export const SAMPLE_ZONE = 'SHAH ALAM';
 export const SAMPLE_TEAMS = ['ALPHA', 'BRAVO', 'CHARLIE', 'DELTA'];
+
+/** Katalog part contoh untuk demo pembelian. Harga ialah rekaan, bukan harga pasaran sebenar. */
+export const SAMPLE_PARTS: { code: string; name: string; unit: string; price_sen: number }[] = [
+  { code: 'TNG-SPUN-9', name: 'Tiang spun konkrit 9m', unit: 'batang', price_sen: 85000 },
+  { code: 'TNG-KONK-7.5', name: 'Tiang konkrit 7.5m', unit: 'batang', price_sen: 62000 },
+  { code: 'ABC-3X95', name: 'Kabel ABC 3x95mm + 70mm', unit: 'meter', price_sen: 2850 },
+  { code: 'ABC-4X16', name: 'Kabel servis ABC 4x16mm', unit: 'meter', price_sen: 680 },
+  { code: 'CLAMP-SUSP', name: 'Suspension clamp ABC', unit: 'unit', price_sen: 3500 },
+  { code: 'CLAMP-DEAD', name: 'Dead-end clamp ABC', unit: 'unit', price_sen: 4200 },
+  { code: 'CONN-PIERCE', name: 'Piercing connector', unit: 'unit', price_sen: 1850 },
+  { code: 'STAY-SET', name: 'Set stay lengkap', unit: 'set', price_sen: 18000 },
+  { code: 'CAT-PUTIH', name: 'Cat tiang putih', unit: 'liter', price_sen: 3200 },
+  { code: 'LBL-NOMBOR', name: 'Label nombor tiang', unit: 'set', price_sen: 1200 },
+];
 export const SAMPLE_GROUPS: SampleGroup[] = data.groups;
 export const SAMPLE_SOURCE = data.source;
 

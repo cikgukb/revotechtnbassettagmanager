@@ -11,6 +11,9 @@ tugasan senggaraan dan kawalan akses ikut role.
 - **Stages**: Daftar/Tag → Rondaan → Defect dilapor → Sedang disenggara → Selesai → Disahkan.
   Setiap peristiwa direkod dengan masa, pelaku dan gambar.
 - **Tugasan (DRS)**: papan Belum / Sedang / Selesai / Disahkan ikut jenis tugasan (T1, T2, Rentis, Cat Tiang).
+- **Pembelian part** untuk defect: Mohon → Lulus → Dibeli → Diterima. Katalog part ikut zon (kod, unit, harga),
+  pembekal & no PO, lampiran sebut harga / PO / resit (PDF atau gambar), kos dalam profil tiang, laporan kos di
+  Dashboard dan eksport CSV. Defect tidak boleh ditanda siap selagi part yang dimohon belum diterima atau dibatalkan.
 - **Dashboard** boleh dicetak sebagai laporan (Cetak → Simpan sebagai PDF).
 - **Import / eksport** CSV dan Excel dalam format lajur SENARAI TIANG SAVR.
 - **Audit log** untuk setiap tindakan penting.
@@ -20,8 +23,8 @@ tugasan senggaraan dan kawalan akses ikut role.
 | Role | Boleh buat |
 |---|---|
 | Super Admin | Semua, termasuk urus pengguna, role, zon dan audit log |
-| Admin | Urus data zon sendiri, agih tugasan, sahkan atau tolak kerja siap, import/eksport |
-| Operator | Kerja di site untuk team sendiri: daftar tiang, rondaan, lapor defect, mula dan siapkan senggaraan |
+| Admin | Urus data zon sendiri, agih tugasan, sahkan atau tolak kerja siap, import/eksport, katalog part, lulus dan rekod pembelian |
+| Operator | Kerja di site untuk team sendiri: daftar tiang, rondaan, lapor defect, mula dan siapkan senggaraan, mohon dan terima part |
 | Viewer | Lihat sahaja: peta, dashboard, profil, eksport |
 
 Peraturan tambahan yang dikuatkuasakan di pelayan:
@@ -29,6 +32,7 @@ Peraturan tambahan yang dikuatkuasakan di pelayan:
 - Admin, Operator dan Viewer hanya nampak data zon sendiri. Data zon lain dilayan seperti tidak wujud (404).
 - Operator hanya boleh ubah tiang dan tugasan team sendiri.
 - Orang yang tanda kerja siap tidak boleh sahkan kerja itu sendiri (kecuali Super Admin).
+- Pemohon part tidak boleh lulus permohonan sendiri (kecuali Super Admin). Harga diambil dari katalog pelayan, bukan dari klien.
 - Mesti sentiasa ada sekurang-kurangnya seorang Super Admin aktif.
 - Akaun baharu dan kata laluan yang diset semula wajib ditukar pada log masuk pertama.
 
@@ -44,7 +48,7 @@ Matriks penuh ada dalam aplikasi: Pengguna & Tetapan → Kebenaran role (`shared
 ```
 migrations/   skema D1
 shared/       jenis, kebenaran, mesin stage, format SAVR, penjana data contoh (dikongsi API + UI)
-worker/       API: auth, poles, defects, photos, data (statistik/import/eksport), admin
+worker/       API: auth, poles, defects, photos, purchases (part & pembelian), data (statistik/import/eksport), admin
 src/          SPA: peta (src/map), halaman, komponen
 tests/        unit (Vitest) dan hujung-ke-hujung (Playwright)
 ```

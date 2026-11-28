@@ -35,6 +35,16 @@ test('data contoh boleh dipadam tanpa menjejaskan tiang sebenar, dan dijana semu
   const before = await count();
   expect((await superAdmin.post('/api/admin/sample', { data: { step: 0 } })).status()).toBe(409); // sudah wujud
 
+  // Permohonan part (dengan lampiran) pada defect contoh turut dipadam bersama data contoh.
+  const board = await (await superAdmin.get('/api/defects/board')).json();
+  const sampleDefect = [...board.columns.belum, ...board.columns.sedang].find((d: { reported_by_name: string | null }) => /\(contoh\)$/.test(d.reported_by_name ?? ''));
+  const part = (await (await superAdmin.get(`/api/parts?zone_id=${sampleDefect.zone_id}`)).json()).parts[0];
+  const made = await superAdmin.post('/api/purchases', { data: { defect_id: sampleDefect.id, items: [{ part_id: part.id, qty: 1 }] } });
+  expect(made.status()).toBe(201);
+  const purchaseId = (await made.json()).id;
+  const pdf = Buffer.from('%PDF-1.4\n%%EOF\n');
+  expect((await superAdmin.post(`/api/purchases/${purchaseId}/files`, { multipart: { file: { name: 'q.pdf', mimeType: 'application/pdf', buffer: pdf }, kind: 'sebut_harga' } })).status()).toBe(201);
+
   const del = await superAdmin.delete('/api/admin/sample');
   expect(del.status()).toBe(200);
   const removed = (await del.json()).poles as number;
@@ -45,6 +55,7 @@ test('data contoh boleh dipadam tanpa menjejaskan tiang sebenar, dan dijana semu
   // Tiada rekod yatim tertinggal.
   const stats = await (await superAdmin.get('/api/stats')).json();
   expect(stats.total_poles).toBe(after);
+  expect((await superAdmin.get(`/api/purchases/${purchaseId}`)).status()).toBe(404);
 
   // Jana semula: pencawang contoh yang sudah ada tiang sebenar kekal sebagai pencawang biasa dan dilangkau.
   let skipped = 0;

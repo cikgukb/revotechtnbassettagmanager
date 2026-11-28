@@ -14,12 +14,15 @@ import { photoUrl, uploadPhotos } from '../photos';
 import { Link, navigate } from '../router';
 import { useApp, useFetch } from '../store';
 import { Badge, Button, Empty, ErrorNote, Icon, type IconName, Loading, Modal, Tabs, useToast } from '../ui';
+import { PURCHASE_PENDING, PURCHASE_SPENT, PURCHASE_STATUS_COLOR, PURCHASE_STATUS_LABEL, fmtRM, purchaseNo } from '../../shared/purchases';
 import DefectActions from './DefectActions';
+import PurchaseDetail from './PurchaseDetail';
+import PurchaseList from './PurchaseList';
 import PhotoInput from './PhotoInput';
 import PoleForm from './PoleForm';
 import RondaanForm from './RondaanForm';
 
-type Tab = 'biodata' | 'stages' | 'defect' | 'gambar' | 'qr';
+type Tab = 'biodata' | 'stages' | 'defect' | 'part' | 'gambar' | 'qr';
 
 function canWrite(u: SessionUser | null | undefined, p: PoleRow) {
   if (!u) return false;
@@ -39,6 +42,12 @@ const STAGE_STYLE: Record<Stage, { icon: IconName; color: string }> = {
   DISAHKAN: { icon: 'shield', color: '#22c55e' },
   DITOLAK: { icon: 'x', color: '#dc2626' },
   KEMASKINI: { icon: 'edit', color: '#64748b' },
+  PART_MOHON: { icon: 'cart', color: '#f59e0b' },
+  PART_LULUS: { icon: 'check', color: '#8b5cf6' },
+  PART_DITOLAK: { icon: 'x', color: '#dc2626' },
+  PART_DIBELI: { icon: 'cart', color: '#3b82f6' },
+  PART_DITERIMA: { icon: 'check', color: '#22c55e' },
+  PART_BATAL: { icon: 'x', color: '#94a3b8' },
 };
 
 export default function PoleProfile({ id, onClose, page = false }: { id: number; onClose?: () => void; page?: boolean }) {
@@ -50,6 +59,7 @@ export default function PoleProfile({ id, onClose, page = false }: { id: number;
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [zoom, setZoom] = useState<PhotoRow | null>(null);
+  const [purchase, setPurchase] = useState<number | null>(null);
   useEffect(() => setTab('biodata'), [id]);
 
   if (error && !data) {
@@ -62,7 +72,9 @@ export default function PoleProfile({ id, onClose, page = false }: { id: number;
   }
   if (!data || data.pole.id !== id) return loading ? <Loading label="Memuatkan profil…" /> : null;
 
-  const { pole, defects, events, photos } = data;
+  const { pole, defects, events, photos, purchases } = data;
+  const spent = purchases.filter((p) => PURCHASE_SPENT.includes(p.status)).reduce((a, p) => a + p.total_sen, 0);
+  const pendingCost = purchases.filter((p) => PURCHASE_PENDING.includes(p.status)).reduce((a, p) => a + p.total_sen, 0);
   const step = poleStep(pole);
   const write = canWrite(user, pole);
   const open = defects.filter((d) => d.status !== 'disahkan');
@@ -140,6 +152,7 @@ export default function PoleProfile({ id, onClose, page = false }: { id: number;
             { id: 'biodata', label: 'Biodata' },
             { id: 'stages', label: 'Stages', count: events.length },
             { id: 'defect', label: 'Defect', count: open.length },
+            { id: 'part', label: 'Part', count: purchases.filter((p) => PURCHASE_PENDING.includes(p.status)).length },
             { id: 'gambar', label: 'Gambar', count: photos.length },
             { id: 'qr', label: 'Tag QR' },
           ]}
@@ -170,9 +183,42 @@ export default function PoleProfile({ id, onClose, page = false }: { id: number;
                   {d.verified_at && <div className="col-span-2">Disahkan: <span className="text-slate-700">{fmtDateTime(d.verified_at)} ({d.verified_by_name ?? '-'})</span></div>}
                 </dl>
                 <PhotoStrip photos={photos.filter((p) => p.defect_id === d.id)} onZoom={setZoom} />
-                <div className="mt-2"><DefectActions defect={d} /></div>
+                {purchases.some((p) => p.defect_id === d.id) && (
+                  <ul className="mt-2 space-y-1">
+                    {purchases.filter((p) => p.defect_id === d.id).map((p) => (
+                      <li key={p.id}>
+                        <button type="button" onClick={() => setPurchase(p.id)} className="flex w-full items-center gap-2 rounded-lg bg-slate-50 px-2 py-1 text-left text-[11px] hover:bg-slate-100">
+                          <Icon name="cart" size={12} className="text-slate-400" />
+                          <span className="font-mono font-semibold text-slate-600">{purchaseNo(p.id)}</span>
+                          <span className="tabular-nums text-slate-900">{fmtRM(p.total_sen)}</span>
+                          <Badge color={PURCHASE_STATUS_COLOR[p.status]} className="ml-auto">{PURCHASE_STATUS_LABEL[p.status]}</Badge>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="mt-2"><DefectActions defect={d} poleNo={pole.no_tiang_rondaan} /></div>
               </div>
             ))}
+          </div>
+        )}
+        {tab === 'part' && (
+          <div className="space-y-3" data-testid="pole-parts">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="rounded-xl border border-slate-200 p-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Kos part (dibeli)</div>
+                <div className="text-xl font-bold tabular-nums text-slate-900" data-testid="pole-part-cost">{fmtRM(spent)}</div>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Dalam proses</div>
+                <div className="text-xl font-bold tabular-nums text-slate-900">{fmtRM(pendingCost)}</div>
+              </div>
+            </div>
+            {purchases.length === 0 ? (
+              <Empty icon="cart" title="Belum ada pembelian part" hint="Mohon part dari kad defect dalam tab Defect." />
+            ) : (
+              <PurchaseList rows={purchases} onOpen={setPurchase} showPole={false} />
+            )}
           </div>
         )}
         {tab === 'gambar' && <Gallery pole={pole} photos={photos} canUpload={write && can(user?.role, 'photo.upload')} canDelete={can(user?.role, 'photo.delete')} onZoom={setZoom} />}
@@ -186,6 +232,7 @@ export default function PoleProfile({ id, onClose, page = false }: { id: number;
           <p className="text-sm text-slate-700">Tiang <b>{pole.no_tiang_rondaan}</b> akan dibuang dari peta dan senarai. Rekod lama kekal dalam audit log.</p>
         </Modal>
       )}
+      {purchase !== null && <PurchaseDetail id={purchase} onClose={() => setPurchase(null)} />}
       {zoom && (
         <Modal title={`${PHOTO_KIND_LABEL[zoom.kind]} · ${fmtDateTime(zoom.created_at)}`} onClose={() => setZoom(null)} wide>
           <img src={photoUrl(zoom.id)} alt={`Gambar ${PHOTO_KIND_LABEL[zoom.kind]}`} className="mx-auto max-h-[70dvh] rounded-lg" />

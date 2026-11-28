@@ -5,6 +5,7 @@ import {
   type PoleStatus, STAGE_LABEL, type Stats, TASK_TYPES, TASK_TYPE_LABEL,
 } from '../../shared/types';
 import { fmtAgo, fmtDateTime, fmtNum, pct } from '../fmt';
+import PartCostReport from '../components/PartCostReport';
 import { Link } from '../router';
 import { useApp, useFetch } from '../store';
 import { Button, Empty, ErrorNote, Loading, PageHeader } from '../ui';
@@ -179,6 +180,7 @@ export default function DashboardPage() {
           </ul>
         </Card>
       </div>
+      <PartCostReport />
     </div>
   );
 }

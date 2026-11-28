@@ -4,12 +4,13 @@ import { newTagCode, randomToken } from '../../shared/password';
 import { recomputePoleSql } from '../../shared/stages';
 import {
   DEFECT_CATEGORIES, DEFECT_CATEGORY_INFO, POLE_STATUS, SEVERITIES,
-  type DefectRow, type GeoRow, type PhotoRow, type PoleProfile, type PoleRow, type StageEvent,
+  type DefectRow, type GeoRow, type PhotoRow, type PoleProfile, type PoleRow, type PurchaseRow, type StageEvent,
 } from '../../shared/types';
 import {
   type AppEnv, HttpError, auditStmt, bad, bumpRev, canWritePole, eventStmt, forbidden, inZone, intParam, notFound, now,
   readJson, requirePerm, zoneScope,
 } from '../lib';
+import { PURCHASE_SELECT, withItems } from './purchases';
 
 const poles = new Hono<AppEnv>();
 
@@ -27,7 +28,8 @@ LEFT JOIN teams t ON t.id = p.team_id`;
 export const DEFECT_SELECT = `
 SELECT d.id, d.pole_id, d.zone_id, d.category, d.task_type, d.severity, d.description, d.status,
        d.assigned_team_id, t.name AS team_name, d.reported_by_name, d.reported_at, d.started_at,
-       d.completed_by, d.completed_by_name, d.completed_at, d.verified_by_name, d.verified_at
+       d.completed_by, d.completed_by_name, d.completed_at, d.verified_by_name, d.verified_at,
+       (SELECT COUNT(*) FROM purchases pu WHERE pu.defect_id = d.id AND pu.status IN ('mohon', 'lulus', 'dibeli')) AS pending_parts
 FROM defects d LEFT JOIN teams t ON t.id = d.assigned_team_id`;
 
 /** Muat tiang dalam skop pengguna; di luar skop dilayan seperti tidak wujud (404). */
@@ -109,17 +111,19 @@ poles.get('/:id', async (c) => {
   const id = intParam(c.req.param('id'));
   await loadPole(c.env.DB, u, id);
   const db = c.env.DB;
-  const [pole, defects, events, photos] = await db.batch([
+  const [pole, defects, events, photos, purchases] = await db.batch([
     db.prepare(`${POLE_SELECT} WHERE p.id = ?`).bind(id),
     db.prepare(`${DEFECT_SELECT} WHERE d.pole_id = ? ORDER BY d.reported_at DESC, d.id DESC`).bind(id),
     db.prepare('SELECT id, pole_id, defect_id, stage, actor_name, note, at FROM stage_events WHERE pole_id = ? ORDER BY at DESC, id DESC LIMIT 200').bind(id),
     db.prepare('SELECT id, pole_id, defect_id, stage_event_id, kind, uploaded_by_name, created_at FROM photos WHERE pole_id = ? ORDER BY id DESC').bind(id),
+    db.prepare(`${PURCHASE_SELECT} WHERE pu.pole_id = ? ORDER BY pu.id DESC LIMIT 100`).bind(id),
   ]);
   const profile: PoleProfile = {
     pole: pole.results[0] as PoleRow,
     defects: defects.results as DefectRow[],
     events: events.results as StageEvent[],
     photos: photos.results as PhotoRow[],
+    purchases: await withItems(db, purchases.results as Omit<PurchaseRow, 'items'>[]),
   };
   return c.json(profile);
 });
