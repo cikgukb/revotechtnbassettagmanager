@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { type GeoRow, POLE_STATUS, POLE_STATUS_COLOR, POLE_STATUS_LABEL, type PoleRow, can } from '../../shared/types';
+import { type AssetKind, type GeoRow, POLE_STATUS, POLE_STATUS_COLOR, POLE_STATUS_LABEL, type PoleRow, can } from '../../shared/types';
+import { LAMP_COLOR } from '../map/style';
 import { api } from '../api';
 import { type Basemap, PoleMap } from '../map/PoleMap';
 import { navigate, useLocation } from '../router';
@@ -10,6 +11,8 @@ import PoleProfile from '../components/PoleProfile';
 import PoleForm from '../components/PoleForm';
 
 const ALL = POLE_STATUS.map((_, i) => i);
+const KIND_TIANG = 0;
+const KIND_LAMPU = 1;
 const PROBLEM = [2, 3, 4];
 const SHORT: Record<string, string> = { baru: 'Belum dironda', ok: 'Baik', defect: 'Belum disenggara', sedang: 'Sedang', selesai: 'Tunggu sah' };
 
@@ -25,7 +28,9 @@ export default function MapPage() {
   const [basemap, setBasemap] = useState<Basemap>('satelit');
   const [buildings, setBuildings] = useState(true);
   const [is3d, setIs3d] = useState(true);
-  const [adding, setAdding] = useState<{ lat: number; lng: number } | null>(null);
+  const [kinds, setKinds] = useState<Set<number>>(new Set([KIND_TIANG, KIND_LAMPU]));
+  const [glow, setGlow] = useState(true);
+  const [adding, setAdding] = useState<{ lat: number; lng: number; kind: AssetKind } | null>(null);
   const [panel, setPanel] = useState(() => window.innerWidth >= 640);
 
   useEffect(() => {
@@ -52,7 +57,8 @@ export default function MapPage() {
     };
   }, [dataKey]);
 
-  useEffect(() => mapRef.current?.setFilter({ statuses, substation, team: null }), [statuses, substation]);
+  useEffect(() => mapRef.current?.setFilter({ statuses, substation, team: null, kinds }), [statuses, substation, kinds]);
+  useEffect(() => mapRef.current?.setNightGlow(glow), [glow]);
   useEffect(() => mapRef.current?.setBasemap(basemap), [basemap]);
   useEffect(() => mapRef.current?.setBuildings(buildings), [buildings]);
   // Bila tiang dipilih (klik, carian, atau pautan dari halaman lain), tanda dan bawa kamera ke situ jika perlu.
@@ -62,23 +68,38 @@ export default function MapPage() {
     return () => clearTimeout(t);
   }, [selectedId]);
 
-  const counts = useMemo(() => {
+  // Bilangan ikut status untuk jenis aset yang sedang dipapar; jumlah tiang/lampu dikira berasingan.
+  const { counts, poleTotal, lampTotal, lampOut } = useMemo(() => {
     const c = ALL.map(() => 0);
-    for (const r of rows ?? []) if (substation === null || r[5] === substation) c[r[3]]++;
-    return c;
-  }, [rows, substation]);
-  const total = counts.reduce((a, b) => a + b, 0);
+    let poleTotal = 0, lampTotal = 0, lampOut = 0;
+    for (const r of rows ?? []) {
+      if (substation !== null && r[5] !== substation) continue;
+      const kind = r[8] ?? KIND_TIANG;
+      if (kind === KIND_LAMPU) {
+        lampTotal++;
+        if (!r[9]) lampOut++;
+      } else poleTotal++;
+      if (kinds.has(kind)) c[r[3]]++;
+    }
+    return { counts: c, poleTotal, lampTotal, lampOut };
+  }, [rows, substation, kinds]);
   const problem = PROBLEM.reduce((a, i) => a + counts[i], 0);
   const onlyProblem = statuses.size === PROBLEM.length && PROBLEM.every((i) => statuses.has(i));
   const showAll = statuses.size === ALL.length;
 
-  const toggle = (i: number) =>
-    setStatuses((s) => {
-      const n = new Set(s);
-      if (n.has(i)) n.delete(i);
-      else n.add(i);
-      return n;
-    });
+  const flip = (set: Set<number>, i: number) => {
+    const n = new Set(set);
+    if (n.has(i)) n.delete(i);
+    else n.add(i);
+    return n;
+  };
+  const toggle = (i: number) => setStatuses((s) => flip(s, i));
+  const toggleKind = (i: number) => setKinds((s) => flip(s, i));
+  const canAdd = can(user?.role, 'pole.create');
+  const startAdd = (kind: AssetKind) => {
+    const c = mapRef.current?.getCenter();
+    if (c) setAdding({ ...c, kind });
+  };
 
   return (
     <div className="absolute inset-0 flex">
@@ -94,13 +115,27 @@ export default function MapPage() {
           <div className="glass pointer-events-auto rounded-xl p-2.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-baseline gap-2">
-                <span className="whitespace-nowrap text-sm font-bold" data-testid="pole-total">{rows === null ? 'Memuatkan…' : `${fmtNum(total)} tiang`}</span>
+                <span className="whitespace-nowrap text-sm font-bold" data-testid="pole-total">{rows === null ? 'Memuatkan…' : `${fmtNum(poleTotal)} tiang`}</span>
+                {rows !== null && lampTotal > 0 && <span className="whitespace-nowrap text-sm font-bold text-volt-300" data-testid="lamp-total">· {fmtNum(lampTotal)} lampu</span>}
                 {problem > 0 && <span className="truncate text-xs text-red-300">{fmtNum(problem)} bermasalah</span>}
                 {rows === null && <Spinner size={14} />}
               </div>
               <button type="button" onClick={() => setPanel((p) => !p)} aria-expanded={panel} aria-label="Tunjuk atau sorok tapisan" className="rounded-lg p-1 hover:bg-white/10">
                 <Icon name="chevron" size={16} className={panel ? '-rotate-90' : 'rotate-90'} />
               </button>
+            </div>
+            {/* Layer aset: tiang TNB dan lampu jalan boleh dihidup/matikan berasingan. */}
+            <div className="mt-2 grid grid-cols-2 gap-1.5" role="group" aria-label="Layer aset">
+              <LayerToggle on={kinds.has(KIND_TIANG)} onClick={() => toggleKind(KIND_TIANG)} label="Tiang" count={poleTotal} swatch={<span className="h-3 w-3 rounded-full bg-white ring-2 ring-white/40" />} data-testid="layer-tiang" />
+              <LayerToggle
+                on={kinds.has(KIND_LAMPU)}
+                onClick={() => toggleKind(KIND_LAMPU)}
+                label="Lampu jalan"
+                count={lampTotal}
+                sub={lampOut > 0 ? `${fmtNum(lampOut)} padam` : undefined}
+                swatch={<span className="h-3 w-3 rotate-45 rounded-[2px] ring-2 ring-navy-950" style={{ backgroundColor: LAMP_COLOR }} />}
+                data-testid="layer-lampu"
+              />
             </div>
             <div className="mt-2 flex gap-1.5">
               <Pill active={showAll} onClick={() => setStatuses(new Set(ALL))}>Semua</Pill>
@@ -146,14 +181,20 @@ export default function MapPage() {
           <div className="glass flex overflow-hidden rounded-xl">
             <MapBtn icon="cube" label={is3d ? 'Tukar ke pandangan atas (2D)' : 'Tukar ke pandangan 3D'} active={is3d} onClick={() => { setIs3d(!is3d); mapRef.current?.set3d(!is3d); }} />
             <MapBtn icon="building" label="Bangunan 3D" active={buildings} onClick={() => setBuildings((b) => !b)} />
+            <MapBtn icon="bulb" label="Kesan cahaya lampu jalan" active={glow && kinds.has(KIND_LAMPU)} onClick={() => setGlow((g) => !g)} testId="toggle-glow" />
             <MapBtn icon="locate" label="Tunjuk semua tiang" onClick={() => mapRef.current?.fitAll()} />
           </div>
         </div>
 
-        {can(user?.role, 'pole.create') && (
-          <button type="button" data-testid="add-pole" onClick={() => setAdding(mapRef.current?.getCenter() ?? null)} className="absolute bottom-36 right-3 z-10 flex h-12 items-center gap-2 rounded-full bg-volt-400 px-4 text-sm font-bold text-navy-950 shadow-xl hover:bg-volt-300 sm:bottom-10">
-            <Icon name="plus" /> Daftar tiang
-          </button>
+        {canAdd && (
+          <div className="absolute bottom-36 right-3 z-10 flex flex-col items-end gap-2 sm:bottom-10">
+            <button type="button" data-testid="add-lamp" onClick={() => startAdd('lampu')} className="glass flex h-10 items-center gap-2 rounded-full px-3.5 text-xs font-bold text-volt-300 shadow-xl hover:bg-white/10">
+              <Icon name="lamp" size={16} /> Daftar lampu
+            </button>
+            <button type="button" data-testid="add-pole" onClick={() => startAdd('tiang')} className="flex h-12 items-center gap-2 rounded-full bg-volt-400 px-4 text-sm font-bold text-navy-950 shadow-xl hover:bg-volt-300">
+              <Icon name="plus" /> Daftar tiang
+            </button>
+          </div>
         )}
       </div>
 
@@ -165,6 +206,7 @@ export default function MapPage() {
 
       {adding && (
         <PoleForm
+          kind={adding.kind}
           initial={adding}
           onClose={() => setAdding(null)}
           onSaved={(id) => {
@@ -186,9 +228,22 @@ function Pill({ active, danger, children, ...rest }: React.ButtonHTMLAttributes<
   );
 }
 
-function MapBtn({ icon, label, active, onClick }: { icon: IconName; label: string; active?: boolean; onClick: () => void }) {
+function LayerToggle({ on, onClick, label, count, sub, swatch, ...rest }: { on: boolean; onClick: () => void; label: string; count: number; sub?: string; swatch: React.ReactNode; 'data-testid'?: string }) {
   return (
-    <button type="button" title={label} aria-label={label} aria-pressed={active} onClick={onClick} className={`flex h-10 flex-1 items-center justify-center px-3 ${active ? 'text-volt-400' : 'text-white'} hover:bg-white/10`}>
+    <button type="button" aria-pressed={on} onClick={onClick} className={`flex min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition ${on ? 'bg-white/15 ring-1 ring-white/30' : 'opacity-45 hover:opacity-80'}`} {...rest}>
+      {swatch}
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-semibold">{label}</span>
+        {sub && <span className="block truncate text-[10px] text-red-300">{sub}</span>}
+      </span>
+      <span className="font-bold tabular-nums">{fmtNum(count)}</span>
+    </button>
+  );
+}
+
+function MapBtn({ icon, label, active, onClick, testId }: { icon: IconName; label: string; active?: boolean; onClick: () => void; testId?: string }) {
+  return (
+    <button type="button" title={label} aria-label={label} aria-pressed={active} onClick={onClick} data-testid={testId} className={`flex h-10 flex-1 items-center justify-center px-3 ${active ? 'text-volt-400' : 'text-white'} hover:bg-white/10`}>
       <Icon name={icon} />
     </button>
   );
@@ -222,7 +277,7 @@ function SearchBox({ onPick }: { onPick: (id: number) => void }) {
     <div className="pointer-events-auto relative">
       <div className="glass flex items-center gap-2 rounded-xl px-3">
         <Icon name="search" size={16} className="text-slate-300" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari no tiang, tag, jalan, pencawang…" aria-label="Cari tiang" className="h-11 w-full bg-transparent text-sm text-white placeholder:text-slate-400 focus:outline-none" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Cari no tiang/lampu, tag, jalan, pencawang…" aria-label="Cari tiang atau lampu" className="h-11 w-full bg-transparent text-sm text-white placeholder:text-slate-400 focus:outline-none" />
         {busy ? <Spinner size={14} /> : q && <button type="button" aria-label="Kosongkan" onClick={() => setQ('')}><Icon name="x" size={16} /></button>}
       </div>
       {results && (
@@ -230,9 +285,9 @@ function SearchBox({ onPick }: { onPick: (id: number) => void }) {
           {results.length === 0 && <div className="px-3 py-3 text-xs text-slate-300">Tiada padanan</div>}
           {results.map((r) => (
             <button key={r.id} type="button" onClick={() => { onPick(r.id); setQ(''); }} className="flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-white/10">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: POLE_STATUS_COLOR[r.status] }} />
+              <span className={`h-2.5 w-2.5 shrink-0 ${r.asset_kind === 'lampu' ? 'rotate-45 rounded-[2px] ring-2 ring-volt-300' : 'rounded-full'}`} style={{ backgroundColor: POLE_STATUS_COLOR[r.status] }} />
               <span className="min-w-0">
-                <span className="block truncate text-sm font-semibold">{r.no_tiang_rondaan} <span className="font-normal text-slate-300">· {r.substation_name}</span></span>
+                <span className="block truncate text-sm font-semibold">{r.asset_kind === 'lampu' && <Icon name="lamp" size={12} className="mr-1 inline text-volt-300" />}{r.no_tiang_rondaan} <span className="font-normal text-slate-300">· {r.substation_name}</span></span>
                 <span className="block truncate text-[11px] text-slate-400">{[r.street, SHORT[r.status], r.tag_code].filter(Boolean).join(' · ')}</span>
               </span>
             </button>

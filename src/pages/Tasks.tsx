@@ -79,7 +79,10 @@ function Card({ d }: { d: DefectRow }) {
   return (
     <article className="rounded-lg border border-slate-200 bg-white p-2.5 shadow-sm" data-testid="task-card">
       <div className="flex items-start justify-between gap-2">
-        <Link to={`/?tiang=${d.pole_id}`} className="text-sm font-bold text-navy-800 hover:underline">{d.no_tiang_rondaan}</Link>
+        <Link to={`/?tiang=${d.pole_id}`} className="inline-flex items-center gap-1 text-sm font-bold text-navy-800 hover:underline">
+          {d.asset_kind === 'lampu' && <Icon name="lamp" size={13} className="text-amber-500" />}
+          {d.no_tiang_rondaan}
+        </Link>
         <span className="flex items-center gap-1 text-[10px] font-semibold uppercase" style={{ color: SEV_COLOR[d.severity] }}>
           <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: SEV_COLOR[d.severity] }} />
           {SEVERITY_LABEL[d.severity]}

@@ -49,13 +49,21 @@ export const DEFECT_STATUS_COLOR: Record<DefectStatus, string> = {
   disahkan: '#22c55e',
 };
 
-export const TASK_TYPES = ['T1', 'T2', 'RENTIS', 'CAT'] as const;
+// ---- Jenis aset: tiang TNB dan lampu jalan. Susunan = indeks dalam payload peta. ----
+export const ASSET_KINDS = ['tiang', 'lampu'] as const;
+export type AssetKind = (typeof ASSET_KINDS)[number];
+export const ASSET_KIND_LABEL: Record<AssetKind, string> = { tiang: 'Tiang', lampu: 'Lampu jalan' };
+/** Kata nama ringkas untuk ayat, cth. "Daftar tiang" / "Daftar lampu". */
+export const ASSET_NOUN: Record<AssetKind, string> = { tiang: 'tiang', lampu: 'lampu' };
+
+export const TASK_TYPES = ['T1', 'T2', 'RENTIS', 'CAT', 'LAMPU'] as const;
 export type TaskType = (typeof TASK_TYPES)[number];
 export const TASK_TYPE_LABEL: Record<TaskType, string> = {
   T1: 'Senggaraan T1',
   T2: 'Senggaraan T2',
   RENTIS: 'Rentis',
   CAT: 'Cat Tiang',
+  LAMPU: 'Lampu Jalan',
 };
 
 export const DEFECT_CATEGORIES = [
@@ -65,18 +73,32 @@ export const DEFECT_CATEGORIES = [
   'PENGALIR_MIDSPAN',
   'PENGALIR_KAWASAN',
   'IKLAN_HARAM',
+  'LAMPU_PADAM',
+  'LAMPU_SIANG',
+  'LAMPU_LANTERN',
+  'LAMPU_KABEL',
   'LAIN',
 ] as const;
 export type DefectCategory = (typeof DEFECT_CATEGORIES)[number];
-export const DEFECT_CATEGORY_INFO: Record<DefectCategory, { label: string; task: TaskType }> = {
-  TIANG_REPUT: { label: 'Tiang: Reput/Retak', task: 'T1' },
-  TIANG_CONDONG: { label: 'Tiang: Condong', task: 'T1' },
-  TIANG_NOMBOR: { label: 'Tiang: Nombor Pudar', task: 'CAT' },
-  PENGALIR_MIDSPAN: { label: 'Pengalir: Mid-Span', task: 'T2' },
-  PENGALIR_KAWASAN: { label: 'Pengalir: Kawasan (pokok/semak)', task: 'RENTIS' },
-  IKLAN_HARAM: { label: 'Iklan Haram', task: 'T2' },
-  LAIN: { label: 'Lain-lain', task: 'T2' },
+export const DEFECT_CATEGORY_INFO: Record<DefectCategory, { label: string; task: TaskType; kinds: readonly AssetKind[] }> = {
+  TIANG_REPUT: { label: 'Tiang: Reput/Retak', task: 'T1', kinds: ['tiang', 'lampu'] },
+  TIANG_CONDONG: { label: 'Tiang: Condong', task: 'T1', kinds: ['tiang', 'lampu'] },
+  TIANG_NOMBOR: { label: 'Tiang: Nombor Pudar', task: 'CAT', kinds: ['tiang'] },
+  PENGALIR_MIDSPAN: { label: 'Pengalir: Mid-Span', task: 'T2', kinds: ['tiang'] },
+  PENGALIR_KAWASAN: { label: 'Pengalir: Kawasan (pokok/semak)', task: 'RENTIS', kinds: ['tiang'] },
+  IKLAN_HARAM: { label: 'Iklan Haram', task: 'T2', kinds: ['tiang', 'lampu'] },
+  LAMPU_PADAM: { label: 'Lampu: Padam / Berkelip', task: 'LAMPU', kinds: ['lampu'] },
+  LAMPU_SIANG: { label: 'Lampu: Menyala Siang', task: 'LAMPU', kinds: ['lampu'] },
+  LAMPU_LANTERN: { label: 'Lampu: Lantern / Lengan Rosak', task: 'LAMPU', kinds: ['lampu'] },
+  LAMPU_KABEL: { label: 'Lampu: Kabel / Pendawaian', task: 'LAMPU', kinds: ['lampu'] },
+  LAIN: { label: 'Lain-lain', task: 'T2', kinds: ['tiang', 'lampu'] },
 };
+/** Kategori defect yang sah untuk satu jenis aset (susunan kekal). */
+export const categoriesFor = (kind: AssetKind): DefectCategory[] => DEFECT_CATEGORIES.filter((c) => DEFECT_CATEGORY_INFO[c].kinds.includes(kind));
+/** Jenis tugasan untuk defect: semua kerja pada lampu jalan masuk papan "Lampu Jalan". */
+export const defectTask = (category: DefectCategory, kind: AssetKind): TaskType => (kind === 'lampu' ? 'LAMPU' : DEFECT_CATEGORY_INFO[category].task);
+/** Defect yang menyebabkan lampu tidak menyala pada waktu malam (untuk kesan cahaya di peta). */
+export const LAMP_OUT_CATEGORIES: DefectCategory[] = ['LAMPU_PADAM'];
 
 export const SEVERITIES = ['rendah', 'sederhana', 'tinggi'] as const;
 export type Severity = (typeof SEVERITIES)[number];
@@ -86,7 +108,7 @@ export const SEVERITY_LABEL: Record<Severity, string> = { rendah: 'Rendah', sede
 export const STAGES = ['DAFTAR', 'RONDAAN', 'DEFECT', 'AGIH', 'SEDANG', 'SELESAI', 'DISAHKAN', 'DITOLAK', 'KEMASKINI'] as const;
 export type Stage = (typeof STAGES)[number];
 export const STAGE_LABEL: Record<Stage, string> = {
-  DAFTAR: 'Tiang didaftar & ditag',
+  DAFTAR: 'Aset didaftar & ditag',
   RONDAAN: 'Rondaan dibuat',
   DEFECT: 'Defect dilapor',
   AGIH: 'Tugasan diagih',
@@ -111,6 +133,14 @@ export const PHOTO_KIND_LABEL: Record<PhotoKind, string> = {
 
 export const POLE_TYPES = ['LV', 'LV + Lampu Jalan', 'Servis', '11kV', 'Stay'] as const;
 export const POLE_MATERIALS = ['Konkrit', 'Spun', 'Kayu', 'Besi'] as const;
+
+// ---- Atribut lampu jalan ----
+export const LAMP_TYPES = ['LED', 'SON (Sodium)', 'Metal Halide', 'Merkuri', 'LED Solar'] as const;
+export const LAMP_WATTS = [30, 40, 60, 70, 90, 120, 150, 250, 400] as const;
+export const LAMP_OWNERS = ['PBT', 'TNB', 'JKR', 'LLM', 'Swasta'] as const;
+export const LAMP_POST_TYPES = ['Pada tiang TNB', 'Tiang besi galvani', 'Tiang oktagon', 'Tiang konkrit', 'Tiang hiasan'] as const;
+export const ARM_TYPES = ['Lengan tunggal', 'Lengan berkembar', 'Post-top (tanpa lengan)', 'Pada dinding'] as const;
+export const CONTROL_TYPES = ['Photocell', 'Timer', 'Smart controller', 'Manual'] as const;
 
 // ---- Kebenaran (digunakan oleh UI untuk sorok butang dan oleh API untuk kuat kuasa) ----
 export const PERMS = {
@@ -153,8 +183,11 @@ export interface Substation {
 }
 export interface Meta { zones: Zone[]; teams: Team[]; substations: Substation[] }
 
-/** Baris padat untuk peta: [id, lat, lng, indeks status, no tiang, id pencawang, id tiang sebelum, id team] */
-export type GeoRow = [number, number, number, number, string, number, number | null, number | null];
+/**
+ * Baris padat untuk peta: [id, lat, lng, indeks status, no tiang/lampu, id pencawang, id tiang sebelum, id team,
+ * indeks jenis aset (0 tiang, 1 lampu), lampu menyala (1/0; 0 untuk tiang), id tiang hos (lampu sahaja)]
+ */
+export type GeoRow = [number, number, number, number, string, number, number | null, number | null, number, number, number | null];
 
 export interface PoleRow {
   id: number; tag_code: string; zone_id: number; substation_id: number; team_id: number | null;
@@ -165,7 +198,17 @@ export interface PoleRow {
   notes: string | null; created_by_name: string | null; created_at: string; updated_at: string;
   substation_name: string; substation_code: string; functional_location: string | null;
   zone_name: string; team_name: string | null;
+  asset_kind: AssetKind;
+  // lampu jalan (null untuk tiang)
+  lamp_type: string | null; lamp_watt: number | null; owner: string | null; account_no: string | null;
+  arm_type: string | null; arm_length_m: number | null; feeder: string | null; control_type: string | null;
+  host_pole_id: number | null; host_pole_no: string | null;
+  /** Lampu menyala (1/0). Hanya dalam senarai, bukan profil. */
+  lit?: number;
 }
+
+/** Ringkasan lampu yang dipasang pada satu tiang (untuk profil tiang). */
+export interface AttachedLamp { id: number; no_tiang_rondaan: string; status: PoleStatus; lamp_type: string | null; lamp_watt: number | null }
 
 export interface DefectRow {
   id: number; pole_id: number; zone_id: number; category: DefectCategory; task_type: TaskType;
@@ -175,7 +218,7 @@ export interface DefectRow {
   started_at: string | null; completed_by: number | null; completed_by_name: string | null; completed_at: string | null;
   verified_by_name: string | null; verified_at: string | null;
   // medan gabungan untuk papan tugasan
-  no_tiang_rondaan?: string; street?: string | null; substation_name?: string; pole_team_id?: number | null;
+  no_tiang_rondaan?: string; street?: string | null; substation_name?: string; pole_team_id?: number | null; asset_kind?: AssetKind;
 }
 
 export interface StageEvent {
@@ -194,6 +237,8 @@ export interface PoleProfile {
   defects: DefectRow[];
   events: StageEvent[];
   photos: PhotoRow[];
+  /** Lampu jalan yang dipasang pada tiang ini (kosong untuk lampu). */
+  lamps: AttachedLamp[];
 }
 
 export interface UserRow {
@@ -203,8 +248,17 @@ export interface UserRow {
 }
 
 export interface Stats {
+  /** Tiang sahaja (lampu jalan dikira berasingan di `lamps`). */
   poles: Record<PoleStatus, number>;
   total_poles: number;
+  lamps: {
+    status: Record<PoleStatus, number>;
+    total: number;
+    /** Lampu yang tidak menyala (defect padam belum siap). */
+    out: number;
+    by_type: { lamp_type: string; n: number; watt: number }[];
+    by_owner: { owner: string; n: number }[];
+  };
   tasks: { task_type: TaskType; status: DefectStatus; n: number }[];
   categories: { category: DefectCategory; n: number; open: number }[];
   teams: { team_id: number | null; team_name: string; poles: number; dironda: number; open_defects: number; closed_defects: number }[];

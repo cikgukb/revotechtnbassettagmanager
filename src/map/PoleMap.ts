@@ -5,19 +5,29 @@ import {
 import type { FeatureCollection, Point } from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
-import { type GeoRow, POLE_STATUS, POLE_STATUS_COLOR, POLE_STATUS_LABEL } from '../../shared/types';
+import { ASSET_KINDS, ASSET_KIND_LABEL, type GeoRow, POLE_STATUS, POLE_STATUS_COLOR, POLE_STATUS_LABEL } from '../../shared/types';
 import { angleBetween, clamp, distanceM, ngon, rect, ribbon } from './geometry';
-import { BEACON_MINZOOM, LAYERS_3D_MINZOOM, PICK_LAYERS, buildStyle } from './style';
+import { BEACON_MINZOOM, GLOW_LAYERS, LAMP_COLOR, LAYERS_3D_MINZOOM, PICK_LAYERS, buildStyle } from './style';
 
 // MapLibre v6 ialah ESM; URL worker mesti diberi secara jelas bila dibundel.
 setWorkerUrl(workerUrl);
 
-export interface PolePoint { id: number; lat: number; lng: number; s: number; no: string; sub: number; prev: number | null; team: number | null }
-export interface MapFilter { statuses: Set<number>; substation: number | null; team: number | null }
+/** Satu aset di peta. `k` = indeks jenis aset (0 tiang, 1 lampu), `lit` = lampu menyala, `host` = id tiang hos. */
+export interface PolePoint {
+  id: number; lat: number; lng: number; s: number; no: string; sub: number; prev: number | null; team: number | null;
+  k: number; lit: boolean; host: number | null;
+  /** Arah lengan lampu berdiri sendiri (radian), dikira dari tiang terdekat (biasanya di seberang jalan). */
+  arm?: number;
+}
+export interface MapFilter { statuses: Set<number>; substation: number | null; team: number | null; kinds: Set<number> }
 export type Basemap = 'satelit' | 'gelap';
 
 const COLORS = POLE_STATUS.map((s) => POLE_STATUS_COLOR[s]);
 const POLE_HEIGHT = 9.5;
+const LAMP_POST_HEIGHT = 10;
+const LAMP_ON_POLE_HEIGHT = 7.6;
+const LANTERN_ON = '#fef08a';
+const LANTERN_OFF = '#334155';
 const DEFAULT_CENTER: [number, number] = [101.5345, 3.0262];
 type Feature = { type: 'Feature'; properties: Record<string, unknown>; geometry: { type: string; coordinates: unknown } };
 const fc = (features: Feature[]) => ({ type: 'FeatureCollection' as const, features }) as unknown as FeatureCollection;
@@ -26,7 +36,8 @@ export class PoleMap {
   readonly map: MlMap;
   private all = new Map<number, PolePoint>();
   private shown: PolePoint[] = [];
-  private filter: MapFilter = { statuses: new Set(POLE_STATUS.map((_, i) => i)), substation: null, team: null };
+  private filter: MapFilter = { statuses: new Set(POLE_STATUS.map((_, i) => i)), substation: null, team: null, kinds: new Set(ASSET_KINDS.map((_, i) => i)) };
+  private glow = true;
   private selected: number | null = null;
   private ready = false;
   private fitted = false;
@@ -65,6 +76,10 @@ export class PoleMap {
     map.once('style.load', collapse);
     // 'style.load' berlaku sebaik gaya sedia, tanpa menunggu tile luar (yang mungkin lambat atau gagal).
     map.once('style.load', () => {
+      // Ikon lampu didaftar sebelum data pertama, supaya setiap tile dihurai dengan ikon yang sudah ada.
+      COLORS.forEach((c, i) => {
+        if (!map.hasImage(`lamp-${i}`)) map.addImage(`lamp-${i}`, lampIcon(c), { pixelRatio: 2 });
+      });
       this.ready = true;
       this.render();
     });
@@ -75,6 +90,12 @@ export class PoleMap {
         this.zoomTimer = null;
         this.build3d();
       }, 140);
+    });
+    // Ikon lampu (berlian ikut warna status) dilukis sendiri, jadi tiada fail sprite luar diperlukan.
+    // Pendengar ini hanya sandaran jika gaya dimuat semula.
+    map.on('styleimagemissing', (e) => {
+      const m = /^lamp-(\d)$/.exec(e.id);
+      if (m && !map.hasImage(e.id)) map.addImage(e.id, lampIcon(COLORS[Number(m[1])] ?? COLORS[0]), { pixelRatio: 2 });
     });
     map.on('click', (e) => this.handleClick(e));
     map.on('mousemove', (e) => this.handleHover(e));
@@ -94,7 +115,10 @@ export class PoleMap {
 
   // ---------- Data ----------
   setPoles(rows: GeoRow[]) {
-    this.all = new Map(rows.map((r) => [r[0], { id: r[0], lat: r[1], lng: r[2], s: r[3], no: r[4], sub: r[5], prev: r[6], team: r[7] }]));
+    this.all = new Map(
+      rows.map((r) => [r[0], { id: r[0], lat: r[1], lng: r[2], s: r[3], no: r[4], sub: r[5], prev: r[6], team: r[7], k: r[8] ?? 0, lit: r[9] === 1, host: r[10] ?? null }]),
+    );
+    this.orientLamps();
     this.render();
     if (!this.fitted && this.all.size) {
       this.fitted = true;
@@ -116,7 +140,39 @@ export class PoleMap {
 
   private matches(p: PolePoint) {
     const f = this.filter;
-    return f.statuses.has(p.s) && (f.substation === null || p.sub === f.substation) && (f.team === null || p.team === f.team);
+    return f.kinds.has(p.k) && f.statuses.has(p.s) && (f.substation === null || p.sub === f.substation) && (f.team === null || p.team === f.team);
+  }
+
+  /** Untuk lampu tanpa tiang hos: halakan lengan ke tiang terdekat dalam 30 m (grid ringkas, sekali setiap muat data). */
+  private orientLamps() {
+    const cell = 0.0004;
+    const key = (lng: number, lat: number) => `${Math.floor(lng / cell)}:${Math.floor(lat / cell)}`;
+    const grid = new Map<string, PolePoint[]>();
+    for (const p of this.all.values()) {
+      if (p.k !== 0) continue;
+      const k = key(p.lng, p.lat);
+      const list = grid.get(k);
+      if (list) list.push(p);
+      else grid.set(k, [p]);
+    }
+    for (const l of this.all.values()) {
+      if (l.k !== 1 || l.host !== null) continue;
+      const cx = Math.floor(l.lng / cell), cy = Math.floor(l.lat / cell);
+      let best: PolePoint | null = null;
+      let bestD = 30;
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (const p of grid.get(`${cx + dx}:${cy + dy}`) ?? []) {
+            const d = distanceM([l.lng, l.lat], [p.lng, p.lat]);
+            if (d < bestD) {
+              bestD = d;
+              best = p;
+            }
+          }
+        }
+      }
+      l.arm = best ? angleBetween([l.lng, l.lat], [best.lng, best.lat]) : 0;
+    }
   }
 
   private src(id: string) {
@@ -127,9 +183,9 @@ export class PoleMap {
   private render() {
     if (!this.ready) return;
     this.shown = [...this.all.values()].filter((p) => this.matches(p));
-    this.src('pts')?.setData(
-      fc(this.shown.map((p) => ({ type: 'Feature', properties: { id: p.id, s: p.s, no: p.no }, geometry: { type: 'Point', coordinates: [p.lng, p.lat] } }))),
-    );
+    const point = (p: PolePoint): Feature => ({ type: 'Feature', properties: { id: p.id, s: p.s, no: p.no, l: p.lit ? 1 : 0 }, geometry: { type: 'Point', coordinates: [p.lng, p.lat] } });
+    this.src('pts')?.setData(fc(this.shown.filter((p) => p.k === 0).map(point)));
+    this.src('lamps')?.setData(fc(this.shown.filter((p) => p.k === 1).map(point)));
     this.build3d();
     this.drawSelection();
   }
@@ -153,11 +209,17 @@ export class PoleMap {
       for (const p of this.shown) {
         if (p.lng < w || p.lng > e || p.lat < s || p.lat > n) continue;
         const c = COLORS[p.s];
+        const lamp = p.k === 1;
         if (p.s >= 2) {
-          const tall = p.s === 2 ? 30 : 18;
-          beacons.push({ type: 'Feature', properties: { c, h: Math.min(260, tall * kb ** 0.85) }, geometry: { type: 'Polygon', coordinates: [ngon(p.lng, p.lat, 1.9 * kb ** 0.9, 10)] } });
+          // Lampu bermasalah: tiang cahaya lebih rendah dan halus supaya tak tenggelamkan tiang TNB.
+          const tall = (p.s === 2 ? 30 : 18) * (lamp ? 0.6 : 1);
+          beacons.push({ type: 'Feature', properties: { c, h: Math.min(260, tall * kb ** 0.85) }, geometry: { type: 'Polygon', coordinates: [ngon(p.lng, p.lat, (lamp ? 1.2 : 1.9) * kb ** 0.9, 10)] } });
         }
         if (!draw3d) continue;
+        if (lamp) {
+          this.lamp3d(p, k, p3d);
+          continue;
+        }
         const here: [number, number] = [p.lng, p.lat];
         const prev = p.prev !== null ? this.all.get(p.prev) : undefined;
         const prevPt: [number, number] | null = prev && distanceM(here, [prev.lng, prev.lat]) < 90 ? [prev.lng, prev.lat] : null;
@@ -175,6 +237,39 @@ export class PoleMap {
     }
     this.src('p3d')?.setData(fc(p3d));
     this.src('beacon')?.setData(fc(beacons));
+  }
+
+  /**
+   * Lampu jalan 3D. Pada tiang TNB: lengan dari tiang hos ke lantern. Berdiri sendiri: tiang lampu langsing,
+   * lengan ke arah jalan dan lantern. Lengan diwarna ikut status; lantern kuning bila menyala, kelabu bila padam.
+   */
+  private lamp3d(p: PolePoint, k: number, out: Feature[]) {
+    const props = { id: p.id };
+    const c = COLORS[p.s];
+    const lantern = p.lit ? LANTERN_ON : LANTERN_OFF;
+    const here: [number, number] = [p.lng, p.lat];
+    const host = p.host !== null ? this.all.get(p.host) : undefined;
+    const hostPt: [number, number] | null = host && this.matches(host) && distanceM(here, [host.lng, host.lat]) < 8 ? [host.lng, host.lat] : null;
+    if (hostPt) {
+      const H = LAMP_ON_POLE_HEIGHT * (1 + (k - 1) * 0.45);
+      const ang = angleBetween(hostPt, here);
+      out.push(
+        { type: 'Feature', properties: { ...props, c, b: H - 0.12, h: H + 0.06 }, geometry: { type: 'Polygon', coordinates: [ribbon(hostPt, here, 0.16 * k)] } },
+        { type: 'Feature', properties: { ...props, c: lantern, b: H - 0.45, h: H - 0.05 }, geometry: { type: 'Polygon', coordinates: [rect(p.lng, p.lat, 0.95 * k, 0.42 * k, ang)] } },
+      );
+      return;
+    }
+    const H = LAMP_POST_HEIGHT * (1 + (k - 1) * 0.45);
+    const ang = p.arm ?? 0;
+    const reach = 2.2 * k;
+    const cosLat = Math.cos((p.lat * Math.PI) / 180);
+    const tip: [number, number] = [p.lng + (Math.cos(ang) * reach) / (111320 * cosLat), p.lat + (Math.sin(ang) * reach) / 111320];
+    out.push(
+      { type: 'Feature', properties: { ...props, c: '#94a3b8', b: 0, h: H }, geometry: { type: 'Polygon', coordinates: [ngon(p.lng, p.lat, 0.2 * k, 8)] } },
+      { type: 'Feature', properties: { ...props, c, b: 0, h: 1.2 }, geometry: { type: 'Polygon', coordinates: [ngon(p.lng, p.lat, 0.34 * k, 8)] } },
+      { type: 'Feature', properties: { ...props, c, b: H - 0.14, h: H + 0.04 }, geometry: { type: 'Polygon', coordinates: [ribbon(here, tip, 0.14 * k)] } },
+      { type: 'Feature', properties: { ...props, c: lantern, b: H - 0.42, h: H - 0.04 }, geometry: { type: 'Polygon', coordinates: [rect(tip[0], tip[1], 0.9 * k, 0.4 * k, ang)] } },
+    );
   }
 
   // ---------- Pemilihan ----------
@@ -227,11 +322,11 @@ export class PoleMap {
       this.onSelect(p.id);
       return;
     }
-    const clusters = this.map.queryRenderedFeatures(e.point, { layers: ['cluster'] });
+    const clusters = this.map.queryRenderedFeatures(e.point, { layers: ['lamp-cluster', 'cluster'].filter((l) => this.map.getLayer(l)) });
     if (clusters.length) {
       const c = clusters[0];
       const coords = (c.geometry as Point).coordinates as [number, number];
-      this.src('pts')
+      this.src(c.layer.id === 'lamp-cluster' ? 'lamps' : 'pts')
         ?.getClusterExpansionZoom(Number(c.properties?.cluster_id))
         .then((zoom) => this.map.easeTo({ center: coords, zoom: Math.min(zoom + 0.4, 17) }))
         .catch(() => {});
@@ -240,7 +335,7 @@ export class PoleMap {
 
   private handleHover(e: MapMouseEvent) {
     const p = this.pick(e, 6);
-    const overCluster = !p && this.map.queryRenderedFeatures(e.point, { layers: ['cluster'] }).length > 0;
+    const overCluster = !p && this.map.queryRenderedFeatures(e.point, { layers: ['cluster', 'lamp-cluster'].filter((l) => this.map.getLayer(l)) }).length > 0;
     this.map.getCanvas().style.cursor = p || overCluster ? 'pointer' : '';
     if (!p) return this.clearHover();
     if (this.hoverId === p.id) return;
@@ -249,7 +344,8 @@ export class PoleMap {
     const b = document.createElement('b');
     b.textContent = p.no;
     const s = document.createElement('span');
-    s.textContent = ` · ${POLE_STATUS_LABEL[POLE_STATUS[p.s]]}`;
+    const extra = p.k === 1 ? `${ASSET_KIND_LABEL.lampu}${p.lit ? '' : ' (padam)'} · ` : '';
+    s.textContent = ` · ${extra}${POLE_STATUS_LABEL[POLE_STATUS[p.s]]}`;
     el.append(b, s);
     this.hover.setLngLat([p.lng, p.lat]).setDOMContent(el).addTo(this.map);
   }
@@ -280,8 +376,18 @@ export class PoleMap {
   setBasemap(b: Basemap) {
     if (!this.ready) return void this.map.once('style.load', () => this.setBasemap(b));
     this.map.setLayoutProperty('sat', 'visibility', b === 'satelit' ? 'visible' : 'none');
+    // Cahaya lampu lebih terang di atas peta gelap (rupa waktu malam).
+    this.map.setPaintProperty('lamp-glow', 'circle-opacity', b === 'satelit' ? 0.35 : 0.55);
+    this.map.setPaintProperty('lamp-core', 'circle-opacity', b === 'satelit' ? 0.5 : 0.75);
     this.map.setPaintProperty('buildings-3d', 'fill-extrusion-color', b === 'satelit' ? '#8fa0b8' : '#2b3d5c');
     this.map.setPaintProperty('buildings-3d', 'fill-extrusion-opacity', b === 'satelit' ? 0.7 : 0.9);
+  }
+
+  /** Hidup/matikan kesan cahaya malam lampu jalan. */
+  setNightGlow(on: boolean) {
+    this.glow = on;
+    if (!this.ready) return void this.map.once('style.load', () => this.setNightGlow(this.glow));
+    for (const id of GLOW_LAYERS) this.map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
   }
 
   setBuildings(on: boolean) {
@@ -304,6 +410,36 @@ export class PoleMap {
     this.map.setPaintProperty('halo', 'circle-radius', 8 + t * 22);
     this.map.setPaintProperty('halo', 'circle-opacity', 0.5 * (1 - t));
   }
+}
+
+/** Ikon lampu 2D: berlian berwarna status dengan bingkai kuning (beza dengan bulatan tiang). Saiz 40px @2x. */
+function lampIcon(color: string): ImageData {
+  const S = 40;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const g = cv.getContext('2d')!;
+  const diamond = (r: number) => {
+    g.beginPath();
+    g.moveTo(S / 2, S / 2 - r);
+    g.lineTo(S / 2 + r, S / 2);
+    g.lineTo(S / 2, S / 2 + r);
+    g.lineTo(S / 2 - r, S / 2);
+    g.closePath();
+  };
+  diamond(17);
+  g.fillStyle = '#0c1626';
+  g.fill();
+  diamond(14.5);
+  g.fillStyle = LAMP_COLOR;
+  g.fill();
+  diamond(10.5);
+  g.fillStyle = color;
+  g.fill();
+  g.beginPath();
+  g.arc(S / 2, S / 2, 3.2, 0, Math.PI * 2);
+  g.fillStyle = '#ffffff';
+  g.fill();
+  return g.getImageData(0, 0, S, S);
 }
 
 /** Gelapkan warna hex (faktor < 1) untuk batang tiang. */

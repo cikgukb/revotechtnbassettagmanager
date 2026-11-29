@@ -44,7 +44,7 @@ test('data contoh boleh dipadam tanpa menjejaskan tiang sebenar, dan dijana semu
   expect(after).toBeGreaterThan(0); // tiang yang didaftar semasa ujian masih ada
   // Tiada rekod yatim tertinggal.
   const stats = await (await superAdmin.get('/api/stats')).json();
-  expect(stats.total_poles).toBe(after);
+  expect(stats.total_poles + stats.lamps.total).toBe(after);
 
   // Jana semula: pencawang contoh yang sudah ada tiang sebenar kekal sebagai pencawang biasa dan dilangkau.
   let skipped = 0;

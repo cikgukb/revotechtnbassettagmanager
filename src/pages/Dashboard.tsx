@@ -29,7 +29,12 @@ export default function DashboardPage() {
   const byStatus = Object.fromEntries(DEFECT_STATUS.map((st) => [st, s.tasks.filter((t) => t.status === st).reduce((a, t) => a + t.n, 0)])) as Record<DefectStatus, number>;
   const totalDefects = DEFECT_STATUS.reduce((a, st) => a + byStatus[st], 0);
 
-  if (s.total_poles === 0) {
+  const L = s.lamps;
+  const lampsLit = L.total - L.out;
+  const lampsProblem = L.status.defect + L.status.sedang + L.status.selesai;
+  const totalWatt = L.by_type.reduce((a, t) => a + t.watt, 0);
+
+  if (s.total_poles === 0 && L.total === 0) {
     return (
       <div className="p-4 md:p-6">
         <PageHeader title="Dashboard" subtitle={zoneName} />
@@ -61,6 +66,38 @@ export default function DashboardPage() {
           <Legend items={POLE_ORDER.map((st) => ({ label: POLE_STATUS_LABEL[st], value: s.poles[st], color: POLE_STATUS_COLOR[st] }))} total={s.total_poles} />
         </Card>
       </div>
+
+      {L.total > 0 && (
+        <section className="mb-4" data-testid="lamp-section" aria-label="Lampu jalan">
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <Tile label="Jumlah lampu jalan" value={fmtNum(L.total)} sub={`${fmtNum(totalWatt / 1000)} kW beban terpasang`} dot="#facc15" />
+            <Tile label="Lampu menyala" value={`${pct(lampsLit, L.total)}%`} sub={`${fmtNum(lampsLit)} daripada ${fmtNum(L.total)} lampu`} dot="#facc15" />
+            <Tile label="Lampu padam" value={fmtNum(L.out)} sub="defect padam belum dibaiki" dot="#334155" />
+            <Tile label="Lampu bermasalah" value={fmtNum(lampsProblem)} sub={`${pct(lampsProblem, L.total)}% daripada semua lampu`} dot={POLE_STATUS_COLOR.defect} />
+          </div>
+          <div className="grid gap-4 lg:grid-cols-3">
+            <div className="lg:col-span-2">
+              <Card title="Status lampu jalan" subtitle="Semua lampu mengikut keadaan semasa">
+                <SegBar total={L.total} segments={POLE_ORDER.map((st) => ({ key: st, label: POLE_STATUS_LABEL[st], value: L.status[st], color: POLE_STATUS_COLOR[st] }))} tall />
+                <Legend items={POLE_ORDER.map((st) => ({ label: POLE_STATUS_LABEL[st], value: L.status[st], color: POLE_STATUS_COLOR[st] }))} total={L.total} />
+              </Card>
+            </div>
+            <Card title="Jenis lampu & pemilik" subtitle="Bilangan lampu">
+              <table className="w-full text-sm" data-testid="lamp-type-table">
+                <tbody className="divide-y divide-slate-100">
+                  {L.by_type.map((t) => (
+                    <tr key={t.lamp_type}><td className="py-1.5 text-slate-700">{t.lamp_type}</td><td className="py-1.5 text-right font-semibold tabular-nums text-slate-900">{fmtNum(t.n)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {L.by_owner.map((o) => <span key={o.owner} className="rounded-full bg-slate-100 px-2.5 py-1 text-xs text-slate-700">{o.owner} <b className="tabular-nums text-slate-900">{fmtNum(o.n)}</b></span>)}
+              </div>
+              <Link to="/tiang?jenis=lampu" className="mt-3 inline-block text-xs font-semibold text-navy-700 underline">Lihat senarai lampu jalan</Link>
+            </Card>
+          </div>
+        </section>
+      )}
 
       <div className="grid gap-4 lg:grid-cols-2">
 

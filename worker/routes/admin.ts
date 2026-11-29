@@ -1,8 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { hashPassword, passwordProblem, randomToken } from '../../shared/password';
-import { SAMPLE_GROUPS, SAMPLE_TEAMS, SAMPLE_ZONE, samplePoles } from '../../shared/sample';
-import { DEFECT_CATEGORY_INFO, ROLES, type Role, type UserRow } from '../../shared/types';
+import { SAMPLE_GROUPS, SAMPLE_TEAMS, SAMPLE_ZONE, type SampleDefect, sampleLamps, samplePoles } from '../../shared/sample';
+import { DEFECT_CATEGORY_INFO, ROLES, type Role, type UserRow, defectTask } from '../../shared/types';
 import { type AppEnv, HttpError, auditStmt, bad, bumpRev, inZone, intParam, notFound, now, readJson, requirePerm } from '../lib';
 
 const admin = new Hono<AppEnv>();
@@ -317,46 +317,73 @@ admin.post('/sample', requirePerm('sample.manage'), async (c) => {
   const poleRows: unknown[][] = [];
   const defectRows: unknown[][] = [];
   const eventRows: unknown[][] = [];
-  const list = samplePoles(gi, Date.now());
-  list.forEach((p, i) => {
-    const id = poleBase + i;
-    const statuses = p.defects.map((d) => d.status);
-    const status = statuses.includes('belum') ? 'defect' : statuses.includes('sedang') ? 'sedang' : statuses.includes('selesai') ? 'selesai' : p.rondaanAt ? 'ok' : 'baru';
-    const open = statuses.filter((s) => s !== 'disahkan').length;
-    const last = [p.rondaanAt, ...p.defects.flatMap((d) => [d.startedAt, d.completedAt, d.verifiedAt])].filter(Boolean).sort().pop() ?? p.createdAt;
-    poleRows.push([
-      id, `RV-C${String(gi + 1)}${String(i + 1).padStart(4, '0')}${randomToken(2).replace(/[^A-Za-z0-9]/g, 'X').toUpperCase().slice(0, 2)}`, zone.id, sub.id, team?.id ?? null,
-      p.no, p.lama, p.street, p.type, p.material, p.height, p.year, p.lat, p.lng, p.prev >= 0 ? poleBase + p.prev : null,
-      status, open, p.defects.length, p.rondaanAt, operator, p.createdAt, last,
-    ]);
-    eventRows.push([id, zone.id, null, 'DAFTAR', operator, null, p.createdAt]);
-    if (p.rondaanAt) eventRows.push([id, zone.id, null, 'RONDAAN', operator, null, p.rondaanAt]);
-    for (const d of p.defects) {
+  const nowMs = Date.now();
+  const list = samplePoles(gi, nowMs);
+  const lamps = sampleLamps(gi, nowMs, list);
+  const lampBase = poleBase + list.length;
+  const statusOf = (defects: SampleDefect[], rondaanAt: string | null) => {
+    const st = defects.map((d) => d.status);
+    return st.includes('belum') ? 'defect' : st.includes('sedang') ? 'sedang' : st.includes('selesai') ? 'selesai' : rondaanAt ? 'ok' : 'baru';
+  };
+  const lastOf = (defects: SampleDefect[], rondaanAt: string | null, createdAt: string) =>
+    [rondaanAt, ...defects.flatMap((d) => [d.startedAt, d.completedAt, d.verifiedAt])].filter(Boolean).sort().pop() ?? createdAt;
+  const pushDefects = (assetId: number, kind: 'tiang' | 'lampu', defects: SampleDefect[]) => {
+    for (const d of defects) {
       defectId++;
       const info = DEFECT_CATEGORY_INFO[d.category];
       defectRows.push([
-        defectId, `contoh-${defectId}-${randomToken(6)}`, id, zone.id, d.category, info.task, d.severity, d.status, team?.id ?? null,
+        defectId, `contoh-${defectId}-${randomToken(6)}`, assetId, zone.id, d.category, defectTask(d.category, kind), d.severity, d.status, team?.id ?? null,
         operator, d.reportedAt, d.startedAt ?? null, d.completedAt ? operator : null, d.completedAt ?? null, d.verifiedAt ? adminName : null, d.verifiedAt ?? null,
       ]);
-      eventRows.push([id, zone.id, defectId, 'DEFECT', operator, info.label, d.reportedAt]);
-      if (d.startedAt) eventRows.push([id, zone.id, defectId, 'SEDANG', operator, null, d.startedAt]);
-      if (d.completedAt) eventRows.push([id, zone.id, defectId, 'SELESAI', operator, null, d.completedAt]);
-      if (d.verifiedAt) eventRows.push([id, zone.id, defectId, 'DISAHKAN', adminName, null, d.verifiedAt]);
+      eventRows.push([assetId, zone.id, defectId, 'DEFECT', operator, info.label, d.reportedAt]);
+      if (d.startedAt) eventRows.push([assetId, zone.id, defectId, 'SEDANG', operator, null, d.startedAt]);
+      if (d.completedAt) eventRows.push([assetId, zone.id, defectId, 'SELESAI', operator, null, d.completedAt]);
+      if (d.verifiedAt) eventRows.push([assetId, zone.id, defectId, 'DISAHKAN', adminName, null, d.verifiedAt]);
     }
+  };
+  const tagSuffix = () => randomToken(2).replace(/[^A-Za-z0-9]/g, 'X').toUpperCase().slice(0, 2);
+  list.forEach((p, i) => {
+    const id = poleBase + i;
+    const open = p.defects.filter((d) => d.status !== 'disahkan').length;
+    poleRows.push([
+      id, `RV-C${String(gi + 1)}${String(i + 1).padStart(4, '0')}${tagSuffix()}`, zone.id, sub.id, team?.id ?? null,
+      p.no, p.lama, p.street, p.type, p.material, p.height, p.year, p.lat, p.lng, p.prev >= 0 ? poleBase + p.prev : null,
+      statusOf(p.defects, p.rondaanAt), open, p.defects.length, p.rondaanAt, operator, p.createdAt, lastOf(p.defects, p.rondaanAt, p.createdAt),
+    ]);
+    eventRows.push([id, zone.id, null, 'DAFTAR', operator, null, p.createdAt]);
+    if (p.rondaanAt) eventRows.push([id, zone.id, null, 'RONDAAN', operator, null, p.rondaanAt]);
+    pushDefects(id, 'tiang', p.defects);
+  });
+  const lampRows: unknown[][] = [];
+  lamps.forEach((l, i) => {
+    const id = lampBase + i;
+    const open = l.defects.filter((d) => d.status !== 'disahkan').length;
+    lampRows.push([
+      id, `RV-L${String(gi + 1)}${String(i + 1).padStart(4, '0')}${tagSuffix()}`, zone.id, sub.id, team?.id ?? null,
+      l.no, l.street, l.postType, l.height, l.year, l.lat, l.lng,
+      statusOf(l.defects, l.rondaanAt), open, l.defects.length, l.rondaanAt, operator, l.createdAt, lastOf(l.defects, l.rondaanAt, l.createdAt),
+      'lampu', l.lampType, l.watt, l.owner, l.account, l.arm, l.armLength, l.feeder, l.control, l.host >= 0 ? poleBase + l.host : null,
+    ]);
+    eventRows.push([id, zone.id, null, 'DAFTAR', operator, null, l.createdAt]);
+    if (l.rondaanAt) eventRows.push([id, zone.id, null, 'RONDAAN', operator, 'Rondaan malam', l.rondaanAt]);
+    pushDefects(id, 'lampu', l.defects);
   });
 
   const stmts = [
     ...bulkInsert(db, 'poles', ['id', 'tag_code', 'zone_id', 'substation_id', 'team_id', 'no_tiang_rondaan', 'no_tiang_lama', 'street', 'pole_type', 'material', 'height_m', 'install_year',
       'lat', 'lng', 'prev_pole_id', 'status', 'open_defects', 'total_defects', 'last_rondaan_at', 'created_by_name', 'created_at', 'updated_at'], poleRows),
+    ...bulkInsert(db, 'poles', ['id', 'tag_code', 'zone_id', 'substation_id', 'team_id', 'no_tiang_rondaan', 'street', 'pole_type', 'height_m', 'install_year',
+      'lat', 'lng', 'status', 'open_defects', 'total_defects', 'last_rondaan_at', 'created_by_name', 'created_at', 'updated_at',
+      'asset_kind', 'lamp_type', 'lamp_watt', 'owner', 'account_no', 'arm_type', 'arm_length_m', 'feeder', 'control_type', 'host_pole_id'], lampRows),
     db.prepare('UPDATE poles SET is_sample = 1 WHERE substation_id = ?').bind(sub.id),
     ...bulkInsert(db, 'defects', ['id', 'ref', 'pole_id', 'zone_id', 'category', 'task_type', 'severity', 'status', 'assigned_team_id',
       'reported_by_name', 'reported_at', 'started_at', 'completed_by_name', 'completed_at', 'verified_by_name', 'verified_at'], defectRows),
-    db.prepare('UPDATE defects SET is_sample = 1 WHERE pole_id >= ? AND pole_id < ?').bind(poleBase, poleBase + list.length),
+    db.prepare('UPDATE defects SET is_sample = 1 WHERE pole_id >= ? AND pole_id < ?').bind(poleBase, lampBase + lamps.length),
     ...bulkInsert(db, 'stage_events', ['pole_id', 'zone_id', 'defect_id', 'stage', 'actor_name', 'note', 'at'], eventRows),
     bumpRev(db, zone.id),
   ];
   for (let k = 0; k < stmts.length; k += 60) await db.batch(stmts.slice(k, k + 60));
-  return c.json({ step, total, done: step >= total, poles: list.length });
+  return c.json({ step, total, done: step >= total, poles: list.length, lamps: lamps.length });
 });
 
 admin.delete('/sample', requirePerm('sample.manage'), async (c) => {
@@ -369,6 +396,8 @@ admin.delete('/sample', requirePerm('sample.manage'), async (c) => {
     db.prepare(`DELETE FROM photos WHERE pole_id IN ${sel}`),
     db.prepare(`DELETE FROM stage_events WHERE pole_id IN ${sel}`),
     db.prepare(`DELETE FROM defects WHERE pole_id IN ${sel}`),
+    // Lampu sebenar yang dipasang pada tiang contoh kekal, cuma pautan hos dibuang.
+    db.prepare(`UPDATE poles SET host_pole_id = NULL WHERE is_sample = 0 AND host_pole_id IN ${sel}`),
     db.prepare('DELETE FROM poles WHERE is_sample = 1'),
     // Pencawang contoh yang sudah ada tiang sebenar dikekalkan dan menjadi pencawang biasa,
     // supaya tiada data pengguna hilang dan data contoh boleh dijana semula kemudian.
@@ -379,7 +408,7 @@ admin.delete('/sample', requirePerm('sample.manage'), async (c) => {
   ]);
   const all = keys.results.flatMap((k) => (k.thumb_key ? [k.r2_key, k.thumb_key] : [k.r2_key]));
   for (let i = 0; i < all.length; i += 500) await c.env.PHOTOS.delete(all.slice(i, i + 500));
-  return c.json({ ok: true, poles: res[3].meta.changes });
+  return c.json({ ok: true, poles: res[4].meta.changes });
 });
 
 export default admin;

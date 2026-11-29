@@ -1,5 +1,5 @@
-// Format lajur "SENARAI TIANG SAVR" untuk import & eksport CSV/Excel.
-import { DEFECT_CATEGORIES, type DefectCategory } from './types';
+// Format lajur "SENARAI TIANG SAVR" (tiang) dan "SENARAI LAMPU JALAN" (lampu) untuk import & eksport CSV/Excel.
+import { type AssetKind, type DefectCategory, categoriesFor } from './types';
 
 export interface ImportRowInput {
   pencawang: string;
@@ -17,11 +17,31 @@ export interface ImportRowInput {
   lng: number;
   rondaan_at?: string | null;
   defects: DefectCategory[];
+  // lampu jalan sahaja
+  host_no?: string | null;
+  feeder?: string | null;
+  lamp_type?: string | null;
+  lamp_watt?: number | null;
+  owner?: string | null;
+  account_no?: string | null;
+  arm_type?: string | null;
+  arm_length_m?: number | null;
+  control_type?: string | null;
 }
 
-type TextKey = 'pencawang' | 'kod' | 'functional_location' | 'team' | 'no_rondaan' | 'no_lama' | 'street' | 'pole_type' | 'material';
+type TextKey =
+  | 'pencawang' | 'kod' | 'functional_location' | 'team' | 'no_rondaan' | 'no_lama' | 'street' | 'pole_type' | 'material'
+  | 'host_no' | 'feeder' | 'lamp_type' | 'owner' | 'account_no' | 'arm_type' | 'control_type';
 
-export const SAVR_COLUMNS: { key: string; header: string; aliases?: string[] }[] = [
+type Column = { key: string; header: string; aliases?: string[] };
+const DATE_COL: Column = { key: 'rondaan_at', header: 'DATE / TIME', aliases: ['DATE/TIME', 'TARIKH', 'DATE TIME', 'TARIKH RONDAAN'] };
+const GEO_COLS: Column[] = [
+  { key: 'lat', header: 'LATITUDE', aliases: ['LAT'] },
+  { key: 'lng', header: 'LONGITUDE', aliases: ['LONG', 'LNG', 'LON'] },
+  { key: 'latlng', header: 'LOKASI', aliases: ['LATLONG', 'LAT LONG', 'GPS', 'KOORDINAT', 'LOCATION'] },
+];
+
+export const SAVR_COLUMNS: Column[] = [
   { key: 'pencawang', header: 'NAMA PENCAWANG', aliases: ['PENCAWANG', 'NAMA PE'] },
   { key: 'mainhead', header: 'MAINHEAD' },
   { key: 'team', header: 'TEAM', aliases: ['PASUKAN'] },
@@ -29,16 +49,41 @@ export const SAVR_COLUMNS: { key: string; header: string; aliases?: string[] }[]
   { key: 'kod', header: 'KOD PENCAWANG', aliases: ['KOD PE', 'KOD'] },
   { key: 'no_rondaan', header: 'No Tiang RONDAAN', aliases: ['NO TIANG', 'NO TIANG BARU'] },
   { key: 'no_lama', header: 'No Tiang LAMA' },
-  { key: 'rondaan_at', header: 'DATE / TIME', aliases: ['DATE/TIME', 'TARIKH', 'DATE TIME', 'TARIKH RONDAAN'] },
+  DATE_COL,
   { key: 'street', header: 'NAMA JALAN', aliases: ['JALAN'] },
   { key: 'pole_type', header: 'JENIS TIANG', aliases: ['JENIS'] },
   { key: 'material', header: 'BAHAN' },
   { key: 'height_m', header: 'TINGGI (m)', aliases: ['TINGGI'] },
   { key: 'install_year', header: 'TAHUN PASANG', aliases: ['TAHUN'] },
-  { key: 'lat', header: 'LATITUDE', aliases: ['LAT'] },
-  { key: 'lng', header: 'LONGITUDE', aliases: ['LONG', 'LNG', 'LON'] },
-  { key: 'latlng', header: 'LOKASI', aliases: ['LATLONG', 'LAT LONG', 'GPS', 'KOORDINAT', 'LOCATION'] },
+  ...GEO_COLS,
 ];
+
+/** Lajur senarai lampu jalan. Pencawang = sumber bekalan; No TIANG HOS memautkan lampu ke tiang TNB (pilihan). */
+export const LAMP_COLUMNS: Column[] = [
+  { key: 'pencawang', header: 'NAMA PENCAWANG', aliases: ['PENCAWANG', 'NAMA PE', 'SUMBER BEKALAN'] },
+  { key: 'mainhead', header: 'MAINHEAD' },
+  { key: 'team', header: 'TEAM', aliases: ['PASUKAN'] },
+  { key: 'functional_location', header: 'FUNCTIONAL LOCATION', aliases: ['FUNC LOC', 'FLOC'] },
+  { key: 'kod', header: 'KOD PENCAWANG', aliases: ['KOD PE', 'KOD'] },
+  { key: 'feeder', header: 'FEEDER PILLAR', aliases: ['FEEDER', 'FP', 'PILLAR'] },
+  { key: 'no_rondaan', header: 'No LAMPU', aliases: ['NO LAMPU JALAN', 'NO LJ', 'NO TIANG LAMPU'] },
+  { key: 'host_no', header: 'No TIANG HOS', aliases: ['TIANG HOS', 'NO TIANG', 'NO TIANG RONDAAN'] },
+  DATE_COL,
+  { key: 'street', header: 'NAMA JALAN', aliases: ['JALAN'] },
+  { key: 'pole_type', header: 'JENIS TIANG LAMPU', aliases: ['JENIS TIANG'] },
+  { key: 'lamp_type', header: 'JENIS LAMPU', aliases: ['JENIS LAMPU JALAN', 'LAMPU'] },
+  { key: 'lamp_watt', header: 'WATT', aliases: ['KUASA', 'KUASA W', 'WATT W'] },
+  { key: 'owner', header: 'PEMILIK', aliases: ['OWNER'] },
+  { key: 'account_no', header: 'NO AKAUN', aliases: ['NO AKAUN TNB', 'NO METER', 'AKAUN'] },
+  { key: 'arm_type', header: 'JENIS LENGAN', aliases: ['LENGAN'] },
+  { key: 'arm_length_m', header: 'PANJANG LENGAN (m)', aliases: ['PANJANG LENGAN'] },
+  { key: 'height_m', header: 'TINGGI (m)', aliases: ['TINGGI', 'TINGGI PEMASANGAN'] },
+  { key: 'control_type', header: 'KAWALAN', aliases: ['KAWALAN LAMPU', 'PHOTOCELL'] },
+  { key: 'install_year', header: 'TAHUN PASANG', aliases: ['TAHUN'] },
+  ...GEO_COLS,
+];
+
+export const columnsFor = (kind: AssetKind) => (kind === 'lampu' ? LAMP_COLUMNS : SAVR_COLUMNS);
 
 export const DEFECT_COLUMNS: Record<DefectCategory, string> = {
   TIANG_REPUT: 'TIANG - Reput/Retak',
@@ -47,19 +92,31 @@ export const DEFECT_COLUMNS: Record<DefectCategory, string> = {
   PENGALIR_MIDSPAN: 'PENGALIR - Mid-Span',
   PENGALIR_KAWASAN: 'PENGALIR - Kawasan',
   IKLAN_HARAM: 'IKLAN HARAM',
+  LAMPU_PADAM: 'LAMPU - Padam/Berkelip',
+  LAMPU_SIANG: 'LAMPU - Menyala Siang',
+  LAMPU_LANTERN: 'LAMPU - Lantern/Lengan Rosak',
+  LAMPU_KABEL: 'LAMPU - Kabel/Pendawaian',
   LAIN: 'LAIN-LAIN',
 };
+/** Tajuk lajur defect untuk satu jenis aset, ikut susunan kategori. */
+export const defectHeadersFor = (kind: AssetKind) => categoriesFor(kind).map((c) => DEFECT_COLUMNS[c]);
 
 /** Samakan tajuk lajur: huruf besar, buang simbol, satu ruang. */
 export const normHeader = (h: string) => String(h ?? '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
 
-const HEADER_TO_KEY = new Map<string, string>();
-for (const col of SAVR_COLUMNS) {
-  HEADER_TO_KEY.set(normHeader(col.header), col.key);
-  for (const a of col.aliases ?? []) HEADER_TO_KEY.set(normHeader(a), col.key);
+function headerMap(cols: Column[]) {
+  const m = new Map<string, string>();
+  for (const col of cols) {
+    m.set(normHeader(col.header), col.key);
+    for (const a of col.aliases ?? []) if (!m.has(normHeader(a))) m.set(normHeader(a), col.key);
+  }
+  return m;
 }
-const DEFECT_HEADER_TO_CAT = new Map<string, DefectCategory>();
-for (const cat of DEFECT_CATEGORIES) DEFECT_HEADER_TO_CAT.set(normHeader(DEFECT_COLUMNS[cat]), cat);
+const HEADER_TO_KEY: Record<AssetKind, Map<string, string>> = { tiang: headerMap(SAVR_COLUMNS), lampu: headerMap(LAMP_COLUMNS) };
+const DEFECT_HEADER_TO_CAT: Record<AssetKind, Map<string, DefectCategory>> = { tiang: new Map(), lampu: new Map() };
+for (const kind of ['tiang', 'lampu'] as const) {
+  for (const cat of categoriesFor(kind)) DEFECT_HEADER_TO_CAT[kind].set(normHeader(DEFECT_COLUMNS[cat]), cat);
+}
 
 const str = (v: unknown): string | null => {
   if (v === null || v === undefined) return null;
@@ -96,17 +153,20 @@ export function parseSavrDate(v: unknown): string | null {
  * Tukar satu baris mentah (tajuk lajur -> nilai) kepada bentuk import.
  * Pulangkan `error` jika medan wajib tiada, supaya pengguna nampak baris mana yang bermasalah.
  */
-export function mapSavrRow(raw: Record<string, unknown>): { row?: ImportRowInput; error?: string } {
+export function mapSavrRow(raw: Record<string, unknown>, kind: AssetKind = 'tiang'): { row?: ImportRowInput; error?: string } {
   const out: Record<string, unknown> = {};
   const defects: DefectCategory[] = [];
+  const keys = HEADER_TO_KEY[kind];
+  const cats = DEFECT_HEADER_TO_CAT[kind];
   for (const [header, value] of Object.entries(raw)) {
     const h = normHeader(header);
-    const key = HEADER_TO_KEY.get(h);
+    const key = keys.get(h);
     if (key) {
-      out[key] = value;
+      // Tajuk utama didahulukan; alias tidak menimpa nilai yang sudah ada.
+      if (out[key] === undefined || str(out[key]) === null) out[key] = value;
       continue;
     }
-    const cat = DEFECT_HEADER_TO_CAT.get(h) ?? [...DEFECT_HEADER_TO_CAT.entries()].find(([k]) => h.startsWith(k))?.[1];
+    const cat = cats.get(h) ?? [...cats.entries()].find(([k]) => h.startsWith(k))?.[1];
     if (cat) {
       const n = num(value);
       if (n !== null && n > 0 && !defects.includes(cat)) defects.push(cat);
@@ -124,10 +184,25 @@ export function mapSavrRow(raw: Record<string, unknown>): { row?: ImportRowInput
   const noRondaan = text('no_rondaan');
   if (!pencawang) return { error: 'NAMA PENCAWANG kosong' };
   if (!kod) return { error: 'KOD PENCAWANG kosong' };
-  if (!noRondaan) return { error: 'No Tiang RONDAAN kosong' };
+  if (!noRondaan) return { error: kind === 'lampu' ? 'No LAMPU kosong' : 'No Tiang RONDAAN kosong' };
   if (lat === null || lng === null) return { error: 'Koordinat (LATITUDE / LONGITUDE) tiada' };
   if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return { error: 'Koordinat di luar julat' };
   const year = num(out.install_year);
+  const watt = num(out.lamp_watt);
+  const lampFields: Partial<ImportRowInput> =
+    kind === 'lampu'
+      ? {
+          host_no: text('host_no'),
+          feeder: text('feeder'),
+          lamp_type: text('lamp_type'),
+          lamp_watt: watt === null ? null : Math.round(watt),
+          owner: text('owner'),
+          account_no: text('account_no'),
+          arm_type: text('arm_type'),
+          arm_length_m: num(out.arm_length_m),
+          control_type: text('control_type'),
+        }
+      : {};
   return {
     row: {
       pencawang,
@@ -145,6 +220,7 @@ export function mapSavrRow(raw: Record<string, unknown>): { row?: ImportRowInput
       lng,
       rondaan_at: parseSavrDate(out.rondaan_at),
       defects,
+      ...lampFields,
     },
   };
 }

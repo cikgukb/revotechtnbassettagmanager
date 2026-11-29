@@ -32,7 +32,7 @@ test('peta 3D: kluster, klik tiang buka profil yang betul, tapis bermasalah', as
   // Zum dekat pada satu tiang bermasalah: tiang 3D dilukis, dan klik membuka profil tiang itu.
   const target: Pt = await page.evaluate(() => {
     const pm = (window as any).__poleMap;
-    const p = [...pm.all.values()].find((x: any) => x.s === 2);
+    const p = [...pm.all.values()].find((x: any) => x.s === 2 && x.k === 0);
     pm.map.jumpTo({ center: [p.lng, p.lat], zoom: 18.4, pitch: 60, bearing: -20 });
     return p;
   });
@@ -61,6 +61,65 @@ test('peta 3D: kluster, klik tiang buka profil yang betul, tapis bermasalah', as
   const problem = await page.evaluate(() => [...(window as any).__poleMap.all.values()].filter((x: any) => x.s >= 2).length);
   await page.getByTestId('filter-problem').click();
   await expect.poll(() => page.evaluate(() => (window as any).__poleMap.visibleCount)).toBe(problem);
+});
+
+test('layer lampu jalan: togol, kesan cahaya, klik lampu buka profil lampu', async ({ page }) => {
+  await uiLogin(page, 'viewer.sa');
+  await waitForMap(page, 1000);
+  await expect(page.getByTestId('lamp-total')).toContainText('lampu');
+  const settle = () => page.waitForTimeout(1500);
+  const count = () => page.evaluate(() => (window as any).__poleMap.visibleCount as number);
+  const lamps = await page.evaluate(() => [...(window as any).__poleMap.all.values()].filter((x: any) => x.k === 1).length);
+  const all = await count();
+  expect(lamps).toBeGreaterThan(300);
+
+  // Matikan layer lampu: hanya tiang dipapar. Hidupkan semula.
+  await page.getByTestId('layer-lampu').click();
+  await expect.poll(count).toBe(all - lamps);
+  await page.getByTestId('layer-tiang').click();
+  await expect.poll(count).toBe(0);
+  await page.getByTestId('layer-lampu').click();
+  await expect.poll(count).toBe(lamps);
+
+  // Zum dekat pada lampu yang padam dan berdiri sendiri: lantern 3D, cahaya lampu lain, dan klik buka profil lampu.
+  const target: Pt = await page.evaluate(() => {
+    const pm = (window as any).__poleMap;
+    const lit = [...pm.all.values()].filter((x: any) => x.k === 1 && x.lit && x.host === null);
+    const p = [...pm.all.values()].find((x: any) => x.k === 1 && !x.lit && x.host === null) ?? lit[0];
+    pm.map.jumpTo({ center: [p.lng, p.lat], zoom: 18.6, pitch: 0, bearing: 0 });
+    return p;
+  });
+  await settle();
+  const rendered = (layer: string) => page.evaluate((l) => (window as any).__poleMap.map.queryRenderedFeatures({ layers: [l] }).length, layer);
+  await expect.poll(() => rendered('lamp-pt')).toBeGreaterThan(0);
+  await expect.poll(() => rendered('poles-3d')).toBeGreaterThan(0);
+  // Zum keluar sedikit supaya beberapa lampu menyala masuk paparan; kemudian togol kesan cahaya.
+  await page.evaluate(() => (window as any).__poleMap.map.setZoom(16.5));
+  await settle();
+  await expect.poll(() => rendered('lamp-glow')).toBeGreaterThan(0);
+  await page.getByTestId('toggle-glow').click();
+  await expect.poll(() => rendered('lamp-glow')).toBe(0);
+  await page.getByTestId('toggle-glow').click();
+
+  await page.evaluate((p) => (window as any).__poleMap.map.jumpTo({ center: [p.lng, p.lat], zoom: 18.6 }), target);
+  await settle();
+  const pt = await page.evaluate((p) => {
+    const q = (window as any).__poleMap.map.project([p.lng, p.lat]);
+    const r = document.querySelector('[data-testid=map]')!.getBoundingClientRect();
+    return { x: r.left + q.x, y: r.top + q.y };
+  }, target);
+  await page.mouse.click(pt.x, pt.y);
+  await expect(page.getByTestId('pole-no')).toHaveText(target.no);
+  await expect(page.getByTestId('pole-profile')).toHaveAttribute('data-kind', 'lampu');
+  await expect(page.getByTestId('lamp-lit')).toHaveText((await page.evaluate((id) => (window as any).__poleMap.get(id).lit, target.id)) ? 'Menyala' : 'Padam');
+  await expect(page.getByTestId('pole-profile')).toContainText('Feeder pillar');
+
+  // Senarai lampu jalan dan dashboard.
+  await page.goto('/tiang?jenis=lampu');
+  await expect(page.getByText(/lampu sepadan/)).toBeVisible();
+  await expect(page.getByTestId('poles-table')).toContainText('Menyala');
+  await page.goto('/dashboard');
+  await expect(page.getByTestId('lamp-section')).toContainText('Lampu padam');
 });
 
 test('operator di telefon: daftar tiang dengan GPS, rondaan dengan defect dan gambar', async ({ browser, playwright }) => {

@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from 'react';
-import { DEFECT_CATEGORIES, DEFECT_CATEGORY_INFO, type DefectCategory, SEVERITIES, SEVERITY_LABEL, type Severity, TASK_TYPE_LABEL } from '../../shared/types';
+import { type AssetKind, DEFECT_CATEGORY_INFO, type DefectCategory, SEVERITIES, SEVERITY_LABEL, type Severity, TASK_TYPE_LABEL, categoriesFor, defectTask } from '../../shared/types';
 import { api, errMsg } from '../api';
 import { uploadPhotos } from '../photos';
 import { useApp } from '../store';
@@ -9,7 +9,7 @@ import PhotoInput from './PhotoInput';
 type Picked = Partial<Record<DefectCategory, { severity: Severity; description: string }>>;
 
 /** Borang rondaan: tanda defect yang dijumpai (atau tiada), tambah catatan dan gambar. */
-export default function RondaanForm({ poleId, poleNo, openCategories, onClose }: { poleId: number; poleNo: string; openCategories: string[]; onClose: () => void }) {
+export default function RondaanForm({ kind = 'tiang', poleId, poleNo, openCategories, onClose }: { kind?: AssetKind; poleId: number; poleNo: string; openCategories: string[]; onClose: () => void }) {
   const { touch } = useApp();
   const toast = useToast();
   const [picked, setPicked] = useState<Picked>({});
@@ -48,7 +48,7 @@ export default function RondaanForm({ poleId, poleNo, openCategories, onClose }:
 
   return (
     <Modal
-      title={`Rondaan tiang ${poleNo}`}
+      title={`Rondaan ${kind === 'lampu' ? 'lampu' : 'tiang'} ${poleNo}`}
       onClose={onClose}
       footer={
         <>
@@ -64,7 +64,7 @@ export default function RondaanForm({ poleId, poleNo, openCategories, onClose }:
         <div>
           <span className="label">Defect dijumpai (tanda yang berkenaan)</span>
           <div className="space-y-1.5">
-            {DEFECT_CATEGORIES.map((c) => {
+            {categoriesFor(kind).map((c) => {
               const info = DEFECT_CATEGORY_INFO[c];
               const on = !!picked[c];
               const already = openCategories.includes(c);
@@ -73,7 +73,7 @@ export default function RondaanForm({ poleId, poleNo, openCategories, onClose }:
                   <label className={`flex cursor-pointer items-center gap-2.5 px-3 py-2.5 ${already ? 'cursor-not-allowed opacity-50' : ''}`}>
                     <input type="checkbox" className="h-4 w-4 accent-red-600" checked={on} disabled={already} onChange={() => toggle(c)} data-testid={`defect-${c}`} />
                     <span className="flex-1 text-sm font-medium text-slate-800">{info.label}</span>
-                    <span className="text-[11px] text-slate-500">{already ? 'sudah dilapor' : TASK_TYPE_LABEL[info.task]}</span>
+                    <span className="text-[11px] text-slate-500">{already ? 'sudah dilapor' : TASK_TYPE_LABEL[defectTask(c, kind)]}</span>
                   </label>
                   {on && (
                     <div className="grid grid-cols-[auto_1fr] gap-2 px-3 pb-3">
