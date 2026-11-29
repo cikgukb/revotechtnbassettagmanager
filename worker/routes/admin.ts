@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { hashPassword, passwordProblem, randomToken } from '../../shared/password';
-import { SAMPLE_GROUPS, SAMPLE_TEAMS, SAMPLE_ZONE, type SampleDefect, sampleLamps, samplePoles } from '../../shared/sample';
+import { SAMPLE_GROUPS, SAMPLE_PRODUCTS, SAMPLE_TEAMS, SAMPLE_ZONE, type SampleDefect, sampleLamps, samplePoles } from '../../shared/sample';
 import { DEFECT_CATEGORY_INFO, ROLES, type Role, type UserRow, defectTask } from '../../shared/types';
 import { type AppEnv, HttpError, auditStmt, bad, bumpRev, inZone, intParam, notFound, now, readJson, requirePerm } from '../lib';
 
@@ -292,6 +292,26 @@ admin.post('/sample', requirePerm('sample.manage'), async (c) => {
           .bind(zone!.id, g.name, g.code, g.fl, g.lat, g.lng, t),
       );
     }
+    // Katalog alat ganti contoh dengan stok awal (SKU yang sudah wujud dalam zon tidak disentuh).
+    for (const p of SAMPLE_PRODUCTS) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT INTO products (zone_id, sku, name, unit, unit_price, stock, min_stock, categories, supplier, is_sample, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT(zone_id, sku) DO NOTHING`,
+          )
+          .bind(zone!.id, p.sku, p.name, p.unit, p.price, p.stock, p.min, JSON.stringify(p.categories), p.supplier, t, t),
+      );
+    }
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO stock_moves (zone_id, product_id, delta, kind, unit_price, note, actor_name, at)
+           SELECT zone_id, id, stock, 'terima', unit_price, 'Stok awal (contoh)', 'Admin (contoh)', ? FROM products
+           WHERE zone_id = ? AND is_sample = 1 AND NOT EXISTS (SELECT 1 FROM stock_moves m WHERE m.product_id = products.id)`,
+        )
+        .bind(t, zone!.id),
+    );
     stmts.push(auditStmt(db, u, 'sample.create', 'zone', zone!.id));
     await db.batch(stmts);
     return c.json({ step, total, done: false });
@@ -327,9 +347,11 @@ admin.post('/sample', requirePerm('sample.manage'), async (c) => {
   };
   const lastOf = (defects: SampleDefect[], rondaanAt: string | null, createdAt: string) =>
     [rondaanAt, ...defects.flatMap((d) => [d.startedAt, d.completedAt, d.verifiedAt])].filter(Boolean).sort().pop() ?? createdAt;
+  const made: { id: number; assetId: number; d: SampleDefect }[] = [];
   const pushDefects = (assetId: number, kind: 'tiang' | 'lampu', defects: SampleDefect[]) => {
     for (const d of defects) {
       defectId++;
+      made.push({ id: defectId, assetId, d });
       const info = DEFECT_CATEGORY_INFO[d.category];
       defectRows.push([
         defectId, `contoh-${defectId}-${randomToken(6)}`, assetId, zone.id, d.category, defectTask(d.category, kind), d.severity, d.status, team?.id ?? null,
@@ -379,12 +401,58 @@ admin.post('/sample', requirePerm('sample.manage'), async (c) => {
     ...bulkInsert(db, 'defects', ['id', 'ref', 'pole_id', 'zone_id', 'category', 'task_type', 'severity', 'status', 'assigned_team_id',
       'reported_by_name', 'reported_at', 'started_at', 'completed_by_name', 'completed_at', 'verified_by_name', 'verified_at'], defectRows),
     db.prepare('UPDATE defects SET is_sample = 1 WHERE pole_id >= ? AND pole_id < ?').bind(poleBase, lampBase + lamps.length),
+  ];
+  stmts.push(...(await sampleMaterials(db, zone.id, made, operator, adminName, eventRows)));
+  stmts.push(
     ...bulkInsert(db, 'stage_events', ['pole_id', 'zone_id', 'defect_id', 'stage', 'actor_name', 'note', 'at'], eventRows),
     bumpRev(db, zone.id),
-  ];
+  );
   for (let k = 0; k < stmts.length; k += 60) await db.batch(stmts.slice(k, k + 60));
   return c.json({ step, total, done: step >= total, poles: list.length, lamps: lamps.length });
 });
+
+/**
+ * Permohonan bahan contoh: defect yang kerjanya sudah bermula mendapat bahan yang diluluskan (stok ditolak),
+ * dan sebahagian defect baharu ada permohonan yang menunggu kelulusan. Hanya produk contoh digunakan.
+ */
+async function sampleMaterials(db: D1Database, zoneId: number, made: { id: number; assetId: number; d: SampleDefect }[], operator: string, adminName: string, eventRows: unknown[][]) {
+  const prods = await db
+    .prepare('SELECT id, sku, name, unit, unit_price, stock FROM products WHERE zone_id = ? AND is_sample = 1 AND active = 1')
+    .bind(zoneId)
+    .all<{ id: number; sku: string; name: string; unit: string; unit_price: number; stock: number }>();
+  const bySku = new Map(prods.results.map((p) => [p.sku.toUpperCase(), { ...p }]));
+  const pickFor = (cat: string) => {
+    const sp = SAMPLE_PRODUCTS.find((p) => p.categories.includes(cat as SampleDefect['category']) && bySku.has(p.sku));
+    return sp ? { sp, p: bySku.get(sp.sku)! } : null;
+  };
+  const rows: unknown[][] = [];
+  const moves: unknown[][] = [];
+  const used = new Map<number, number>();
+  made.forEach(({ id, assetId, d }, i) => {
+    const hit = pickFor(d.category);
+    if (!hit) return;
+    const { sp, p } = hit;
+    const label = `${sp.use} ${p.unit} ${p.name}`;
+    if (d.status === 'belum') {
+      if (i % 4 !== 0) return;
+      rows.push([zoneId, id, assetId, p.id, sp.use, null, 'mohon', operator, d.reportedAt, null, null, 1]);
+      eventRows.push([assetId, zoneId, id, 'BAHAN_MOHON', operator, label, d.reportedAt]);
+      return;
+    }
+    if (p.stock < sp.use) return;
+    p.stock -= sp.use;
+    used.set(p.id, (used.get(p.id) ?? 0) + sp.use);
+    const at = d.startedAt ?? d.reportedAt;
+    rows.push([zoneId, id, assetId, p.id, sp.use, p.unit_price, 'lulus', operator, d.reportedAt, adminName, at, 1]);
+    moves.push([zoneId, p.id, -sp.use, 'keluar', p.unit_price, `Defect #${id}`, adminName, at]);
+    eventRows.push([assetId, zoneId, id, 'BAHAN_MOHON', operator, label, d.reportedAt], [assetId, zoneId, id, 'BAHAN_LULUS', adminName, label, at]);
+  });
+  return [
+    ...bulkInsert(db, 'material_requests', ['zone_id', 'defect_id', 'pole_id', 'product_id', 'qty', 'unit_price', 'status', 'requested_by_name', 'requested_at', 'decided_by_name', 'decided_at', 'is_sample'], rows),
+    ...bulkInsert(db, 'stock_moves', ['zone_id', 'product_id', 'delta', 'kind', 'unit_price', 'note', 'actor_name', 'at'], moves),
+    ...[...used].map(([pid, q]) => db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?').bind(q, pid)),
+  ];
+}
 
 admin.delete('/sample', requirePerm('sample.manage'), async (c) => {
   const u = c.get('user');
@@ -395,6 +463,12 @@ admin.delete('/sample', requirePerm('sample.manage'), async (c) => {
   const res = await db.batch([
     db.prepare(`DELETE FROM photos WHERE pole_id IN ${sel}`),
     db.prepare(`DELETE FROM stage_events WHERE pole_id IN ${sel}`),
+    // Alat ganti: permohonan pada aset contoh dibuang; pergerakan stok produk sebenar dikekalkan (tanpa pautan).
+    db.prepare(`UPDATE stock_moves SET request_id = NULL WHERE request_id IN (SELECT id FROM material_requests WHERE pole_id IN ${sel})`),
+    db.prepare(`DELETE FROM material_requests WHERE pole_id IN ${sel}`),
+    db.prepare("DELETE FROM stock_moves WHERE product_id IN (SELECT id FROM products p WHERE p.is_sample = 1 AND NOT EXISTS (SELECT 1 FROM material_requests r WHERE r.product_id = p.id))"),
+    db.prepare('DELETE FROM products WHERE is_sample = 1 AND NOT EXISTS (SELECT 1 FROM material_requests r WHERE r.product_id = products.id)'),
+    db.prepare('UPDATE products SET is_sample = 0 WHERE is_sample = 1'),
     db.prepare(`DELETE FROM defects WHERE pole_id IN ${sel}`),
     // Lampu sebenar yang dipasang pada tiang contoh kekal, cuma pautan hos dibuang.
     db.prepare(`UPDATE poles SET host_pole_id = NULL WHERE is_sample = 0 AND host_pole_id IN ${sel}`),
@@ -408,7 +482,7 @@ admin.delete('/sample', requirePerm('sample.manage'), async (c) => {
   ]);
   const all = keys.results.flatMap((k) => (k.thumb_key ? [k.r2_key, k.thumb_key] : [k.r2_key]));
   for (let i = 0; i < all.length; i += 500) await c.env.PHOTOS.delete(all.slice(i, i + 500));
-  return c.json({ ok: true, poles: res[4].meta.changes });
+  return c.json({ ok: true, poles: res[9].meta.changes });
 });
 
 export default admin;

@@ -4,7 +4,7 @@ import {
   DEFECT_CATEGORY_INFO, DEFECT_STATUS, DEFECT_STATUS_COLOR, DEFECT_STATUS_LABEL, type DefectStatus, POLE_STATUS_COLOR, POLE_STATUS_LABEL,
   type PoleStatus, STAGE_LABEL, type Stats, TASK_TYPES, TASK_TYPE_LABEL,
 } from '../../shared/types';
-import { fmtAgo, fmtDateTime, fmtNum, pct } from '../fmt';
+import { fmtAgo, fmtDateTime, fmtNum, fmtRM, pct } from '../fmt';
 import { Link } from '../router';
 import { useApp, useFetch } from '../store';
 import { Button, Empty, ErrorNote, Loading, PageHeader } from '../ui';
@@ -66,6 +66,17 @@ export default function DashboardPage() {
           <Legend items={POLE_ORDER.map((st) => ({ label: POLE_STATUS_LABEL[st], value: s.poles[st], color: POLE_STATUS_COLOR[st] }))} total={s.total_poles} />
         </Card>
       </div>
+
+      {s.stock.products > 0 && (
+        <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="stock-tiles">
+          <Tile label="Kos alat ganti (30 hari)" value={fmtRM(s.stock.cost_30d)} sub="bahan yang diluluskan" />
+          <Tile label="Permohonan bahan" value={fmtNum(s.stock.pending)} sub="menunggu kelulusan" dot={s.stock.pending ? '#f59e0b' : undefined} />
+          <Tile label="Stok rendah" value={fmtNum(s.stock.low)} sub={`daripada ${fmtNum(s.stock.products)} produk aktif`} dot={s.stock.low ? POLE_STATUS_COLOR.defect : undefined} />
+          <div className="card flex items-center justify-center p-4">
+            <Link to="/stok" className="inline-flex items-center gap-1.5 text-sm font-semibold text-navy-700 underline">Buka Alat Ganti &amp; Stok</Link>
+          </div>
+        </div>
+      )}
 
       {L.total > 0 && (
         <section className="mb-4" data-testid="lamp-section" aria-label="Lampu jalan">

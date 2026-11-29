@@ -34,6 +34,20 @@ timeline stage, tugasan senggaraan dan kawalan akses ikut role.
 - **Had**: no lampu dan no tiang berkongsi ruang nombor dalam satu pencawang (cth. lampu tidak boleh bernombor "N 1"
   jika tiang "N 1" sudah wujud di pencawang yang sama). Guna awalan seperti `LJ`.
 
+## Alat ganti & stok
+
+- **Katalog ikut zon** (halaman Alat Ganti, `/stok`): SKU, harga seunit, stok, stok minimum (amaran stok rendah), pembekal,
+  dan kategori defect yang sesuai. Digunakan untuk defect tiang dan lampu jalan.
+- **Mohon bahan dari defect**: di kad defect, team yang mengerjakan tugasan itu tekan "Mohon bahan". Produk yang sesuai
+  dengan kategori defect dicadangkan dahulu (cth. Lampu Padam → lantern LED, driver, photocell).
+- **Kelulusan**: Admin luluskan atau tolak (wajib beri sebab). Pemohon tidak boleh meluluskan permohonan sendiri
+  (kecuali Super Admin). Semasa lulus, stok ditolak dan harga seunit dibekukan dalam satu transaksi. Jika stok tidak cukup,
+  permohonan ditolak (409) tanpa sebarang perubahan.
+- **Lejar stok** (append-only): terima (pembelian, dengan no PO/invois), keluar (permohonan lulus), laras (kiraan stok, wajib sebab).
+  Stok tidak boleh diubah terus dan tidak boleh negatif.
+- **Kos**: kos bahan setiap defect dipapar di profil aset; dashboard menunjukkan kos 30 hari, permohonan menunggu dan stok rendah.
+- Migrasi: `0003_alat_ganti.sql` (jadual baharu sahaja).
+
 ## Role
 
 | Role | Boleh buat |
@@ -103,7 +117,7 @@ ujian pelayar. Tile peta luar disekat semasa ujian, jadi ia tidak bergantung pad
 Sumber berikut sudah dicipta dalam akaun Cloudflare dan dirujuk dalam `wrangler.jsonc`:
 
 - D1 `revotech-asset-tag-db` (skema `migrations/0001_init.sql` sudah dipasang, dengan satu akaun Super Admin).
-  **Migrasi `0002_lampu_jalan.sql` perlu dipasang**: `npm run db:remote` sebelum deploy versi ini.
+  Migrasi baharu (cth. `0003_alat_ganti.sql`) dipasang dengan `npm run db:remote` sebelum deploy versi yang memerlukannya.
 - R2 `revotech-asset-tag-photos`
 
 Yang tinggal ialah deploy Worker `revotech-asset-tag`. Cara paling mudah ialah **Workers Builds**

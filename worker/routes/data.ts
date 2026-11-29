@@ -83,6 +83,13 @@ data.get('/stats', async (c) => {
       `SELECT COALESCE(p.owner, 'Tidak dinyatakan') AS owner, COUNT(*) AS n
        FROM poles p WHERE p.deleted_at IS NULL AND p.asset_kind = 'lampu' AND ${p.sql} GROUP BY 1 ORDER BY n DESC`,
     ).bind(...p.args),
+    // ---- Alat ganti ----
+    db.prepare(
+      `SELECT (SELECT COUNT(*) FROM material_requests r WHERE r.status = 'mohon' AND ${zoneScope(u, 'r.zone_id').sql}) AS pending,
+              (SELECT COUNT(*) FROM products pr WHERE pr.active = 1 AND pr.stock <= pr.min_stock AND ${zoneScope(u, 'pr.zone_id').sql}) AS low,
+              (SELECT COUNT(*) FROM products pr WHERE pr.active = 1 AND ${zoneScope(u, 'pr.zone_id').sql}) AS products,
+              (SELECT COALESCE(SUM(r.qty * r.unit_price), 0) FROM material_requests r WHERE r.status = 'lulus' AND r.decided_at >= ? AND ${zoneScope(u, 'r.zone_id').sql}) AS cost_30d`,
+    ).bind(...p.args, ...p.args, ...p.args, new Date(Date.now() - 30 * 86400_000).toISOString(), ...p.args),
   ]);
   const poles = Object.fromEntries(POLE_STATUS.map((st) => [st, 0])) as Record<PoleStatus, number>;
   for (const r of res[0].results as { status: PoleStatus; n: number }[]) poles[r.status] = r.n;
@@ -102,6 +109,7 @@ data.get('/stats', async (c) => {
       by_type: res[8].results as Stats['lamps']['by_type'],
       by_owner: res[9].results as Stats['lamps']['by_owner'],
     },
+    stock: (res[10].results[0] as Stats['stock']) ?? { pending: 0, low: 0, cost_30d: 0, products: 0 },
     tasks: res[1].results as Stats['tasks'],
     categories: res[2].results as Stats['categories'],
     teams: res[3].results as Stats['teams'],

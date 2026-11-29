@@ -6,6 +6,7 @@ import data from './routes/data';
 import defects from './routes/defects';
 import photos from './routes/photos';
 import poles from './routes/poles';
+import stock from './routes/stock';
 
 const app = new Hono<AppEnv>();
 
@@ -36,6 +37,7 @@ app.route('/api/poles', poles);
 app.route('/api/defects', defects);
 app.route('/api/photos', photos);
 app.route('/api/admin', admin);
+app.route('/api/stock', stock);
 app.route('/api', data);
 
 app.all('/api/*', (c) => c.json({ error: 'not_found', message: 'Laluan tidak dijumpai' }, 404));
