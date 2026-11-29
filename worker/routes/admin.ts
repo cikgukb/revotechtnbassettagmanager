@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { hashPassword, passwordProblem, randomToken } from '../../shared/password';
-import { SAMPLE_GROUPS, SAMPLE_PRODUCTS, SAMPLE_TEAMS, SAMPLE_ZONE, type SampleDefect, sampleLamps, samplePoles } from '../../shared/sample';
+import { SAMPLE_GROUPS, SAMPLE_PARTS, SAMPLE_PRODUCTS, SAMPLE_TEAMS, SAMPLE_ZONE, type SampleDefect, sampleLamps, samplePoles } from '../../shared/sample';
 import { DEFECT_CATEGORY_INFO, ROLES, type Role, type UserRow, defectTask } from '../../shared/types';
 import { type AppEnv, HttpError, auditStmt, bad, bumpRev, inZone, intParam, notFound, now, readJson, requirePerm } from '../lib';
 
@@ -312,6 +312,13 @@ admin.post('/sample', requirePerm('sample.manage'), async (c) => {
         )
         .bind(t, zone!.id),
     );
+    // Katalog part contoh (harga rekaan). Kod yang sudah wujud tidak diubah.
+    for (const p of SAMPLE_PARTS) {
+      stmts.push(
+        db.prepare('INSERT INTO parts (zone_id, code, name, unit, unit_price_sen, active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?) ON CONFLICT(zone_id, code) DO NOTHING')
+          .bind(zone!.id, p.code, p.name, p.unit, p.price_sen, t, t),
+      );
+    }
     stmts.push(auditStmt(db, u, 'sample.create', 'zone', zone!.id));
     await db.batch(stmts);
     return c.json({ step, total, done: false });
@@ -458,9 +465,17 @@ admin.delete('/sample', requirePerm('sample.manage'), async (c) => {
   const u = c.get('user');
   const db = c.env.DB;
   const keys = await db.prepare('SELECT ph.r2_key, ph.thumb_key FROM photos ph JOIN poles p ON p.id = ph.pole_id WHERE p.is_sample = 1').all<{ r2_key: string; thumb_key: string | null }>();
+  const fileKeys = await db
+    .prepare('SELECT f.r2_key FROM purchase_files f JOIN purchases pu ON pu.id = f.purchase_id JOIN poles p ON p.id = pu.pole_id WHERE p.is_sample = 1')
+    .all<{ r2_key: string }>();
   const zones = await db.prepare('SELECT DISTINCT zone_id FROM poles WHERE is_sample = 1').all<{ zone_id: number }>();
   const sel = '(SELECT id FROM poles WHERE is_sample = 1)';
-  const res = await db.batch([
+  const purchaseSel = `(SELECT id FROM purchases WHERE pole_id IN ${sel})`;
+  const deletePoles = db.prepare('DELETE FROM poles WHERE is_sample = 1');
+  const stmts = [
+    db.prepare(`DELETE FROM purchase_files WHERE purchase_id IN ${purchaseSel}`),
+    db.prepare(`DELETE FROM purchase_items WHERE purchase_id IN ${purchaseSel}`),
+    db.prepare(`DELETE FROM purchases WHERE pole_id IN ${sel}`),
     db.prepare(`DELETE FROM photos WHERE pole_id IN ${sel}`),
     db.prepare(`DELETE FROM stage_events WHERE pole_id IN ${sel}`),
     // Alat ganti: permohonan pada aset contoh dibuang; pergerakan stok produk sebenar dikekalkan (tanpa pautan).
@@ -472,17 +487,18 @@ admin.delete('/sample', requirePerm('sample.manage'), async (c) => {
     db.prepare(`DELETE FROM defects WHERE pole_id IN ${sel}`),
     // Lampu sebenar yang dipasang pada tiang contoh kekal, cuma pautan hos dibuang.
     db.prepare(`UPDATE poles SET host_pole_id = NULL WHERE is_sample = 0 AND host_pole_id IN ${sel}`),
-    db.prepare('DELETE FROM poles WHERE is_sample = 1'),
+    deletePoles,
     // Pencawang contoh yang sudah ada tiang sebenar dikekalkan dan menjadi pencawang biasa,
     // supaya tiada data pengguna hilang dan data contoh boleh dijana semula kemudian.
     db.prepare('DELETE FROM substations WHERE is_sample = 1 AND NOT EXISTS (SELECT 1 FROM poles p WHERE p.substation_id = substations.id)'),
     db.prepare('UPDATE substations SET is_sample = 0 WHERE is_sample = 1'),
     ...zones.results.map((z) => bumpRev(db, z.zone_id)),
     auditStmt(db, u, 'sample.delete', null, null),
-  ]);
-  const all = keys.results.flatMap((k) => (k.thumb_key ? [k.r2_key, k.thumb_key] : [k.r2_key]));
+  ];
+  const res = await db.batch(stmts);
+  const all = [...keys.results.flatMap((k) => (k.thumb_key ? [k.r2_key, k.thumb_key] : [k.r2_key])), ...fileKeys.results.map((f) => f.r2_key)];
   for (let i = 0; i < all.length; i += 500) await c.env.PHOTOS.delete(all.slice(i, i + 500));
-  return c.json({ ok: true, poles: res[9].meta.changes });
+  return c.json({ ok: true, poles: res[stmts.indexOf(deletePoles)].meta.changes });
 });
 
 export default admin;

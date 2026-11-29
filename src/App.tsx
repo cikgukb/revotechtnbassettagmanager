@@ -10,6 +10,7 @@ const MapPage = lazy(() => import('./pages/MapPage'));
 const DashboardPage = lazy(() => import('./pages/Dashboard'));
 const PolesPage = lazy(() => import('./pages/Poles'));
 const TasksPage = lazy(() => import('./pages/Tasks'));
+const PurchasesPage = lazy(() => import('./pages/Purchases'));
 const UsersPage = lazy(() => import('./pages/Users'));
 const AuditPage = lazy(() => import('./pages/Audit'));
 const StockPage = lazy(() => import('./pages/Stock'));
@@ -49,6 +50,7 @@ function Shell() {
     { to: '/tugasan', label: 'Tugasan', icon: 'tasks', show: true },
     { to: '/stok', label: 'Alat Ganti', icon: 'tool', show: true },
     { to: '/lakaran', label: 'Lakaran PE', icon: 'map', show: true },
+    { to: '/pembelian', label: 'Pembelian Part', icon: 'cart', show: true },
     { to: '/pengguna', label: 'Pengguna & Tetapan', icon: 'users', show: can(role, 'user.manage') },
     { to: '/audit', label: 'Audit Log', icon: 'shield', show: can(role, 'audit.view') },
   ].filter((n) => n.show) as NavItem[];
@@ -64,6 +66,7 @@ function Shell() {
   else if (path === '/tugasan') page = <TasksPage />;
   else if (path === '/stok') page = <StockPage />;
   else if (path === '/lakaran') page = <SchematicPage />;
+  else if (path === '/pembelian') page = <PurchasesPage />;
   else if (path === '/pengguna' && can(role, 'user.manage')) page = <UsersPage />;
   else if (path === '/audit' && can(role, 'audit.view')) page = <AuditPage />;
   else if (path === '/akaun') page = <PasswordPage />;

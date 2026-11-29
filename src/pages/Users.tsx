@@ -196,6 +196,8 @@ const PERM_LABEL: Record<keyof typeof PERMS, string> = {
   'photo.delete': 'Padam gambar', 'data.import': 'Import CSV / Excel', 'data.export': 'Eksport CSV', 'master.manage': 'Urus team & pencawang',
   'user.manage': 'Urus pengguna, role & zon', 'audit.view': 'Lihat audit log', 'sample.manage': 'Jana / padam data contoh',
   'stock.request': 'Mohon alat ganti untuk defect', 'stock.approve': 'Lulus / tolak permohonan alat ganti', 'product.manage': 'Urus katalog, terima & laras stok',
+  'part.manage': 'Urus katalog part & harga', 'purchase.request': 'Mohon part untuk defect', 'purchase.approve': 'Lulus / tolak permohonan part',
+  'purchase.buy': 'Rekod pembelian (pembekal & PO)', 'purchase.receive': 'Tanda part diterima',
 };
 
 function RoleMatrix() {
@@ -222,7 +224,7 @@ function RoleMatrix() {
           </tbody>
         </table>
       </div>
-      <p className="mt-3 text-xs text-slate-500">Admin, Operator dan Viewer hanya nampak data zon sendiri. Operator hanya boleh mengubah tiang dan tugasan team sendiri. Admin tidak boleh mengesahkan kerja yang dia sendiri tanda siap.</p>
+      <p className="mt-3 text-xs text-slate-500">Admin, Operator dan Viewer hanya nampak data zon sendiri. Operator hanya boleh mengubah tiang dan tugasan team sendiri. Admin tidak boleh mengesahkan kerja yang dia sendiri tanda siap, atau meluluskan permohonan part yang dia sendiri mohon.</p>
     </div>
   );
 }

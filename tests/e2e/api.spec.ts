@@ -415,7 +415,8 @@ test.describe('data', () => {
     const data = await res.json();
     expect(data.substation).toMatchObject({ id: sub.id, code: sub.code });
     expect(data.substation.zone_id).toBeUndefined();
-    const geo = (await (await viewer.get('/api/poles/geo')).json()).poles.filter((r: unknown[]) => r[5] === sub.id);
+    // Lakaran rangkaian melukis tiang sahaja (indeks jenis 0); lampu jalan tidak dimasukkan.
+    const geo = (await (await viewer.get('/api/poles/geo')).json()).poles.filter((r: unknown[]) => r[5] === sub.id && r[8] === 0);
     expect(data.poles).toHaveLength(geo.length);
     expect(data.poles.some((p: { prev: number | null }) => p.prev !== null)).toBe(true);
     expect((await viewer.get('/api/poles/schematic?substation_id=999999')).status()).toBe(404);
