@@ -180,6 +180,66 @@ test.describe('kitar hayat tiang', () => {
   });
 });
 
+test.describe('lampu jalan', () => {
+  test('daftar lampu pada tiang, rondaan padam -> peta gelap -> baiki -> menyala; kategori salah dan no berganda ditolak', async ({ playwright }) => {
+    const op = await apiAs(playwright, 'op.alpha');
+    const admin = await apiAs(playwright, 'admin.sa');
+    const admin2 = await apiAs(playwright, 'admin2.sa');
+    const viewer = await apiAs(playwright, 'viewer.sa');
+    const sub = (await (await op.get('/api/meta')).json()).substations[0];
+    const poleNo = uniq('HOS');
+    const host = (await (await op.post('/api/poles', { data: { substation_id: sub.id, no_tiang_rondaan: poleNo, lat: 3.0311, lng: 101.5311 } })).json()).id;
+
+    const lampNo = uniq('LJ');
+    const created = await op.post('/api/poles', {
+      data: {
+        asset_kind: 'lampu', substation_id: sub.id, no_tiang_rondaan: lampNo, host_pole_no: poleNo, lat: 3.03111, lng: 101.53111,
+        lamp_type: 'LED', lamp_watt: 120, owner: 'PBT', account_no: '220099887766', arm_type: 'Lengan tunggal', arm_length_m: 1.5, feeder: 'FP UJI-1', control_type: 'Photocell',
+      },
+    });
+    expect(created.status()).toBe(201);
+    const id = (await created.json()).id;
+    const profile = await (await viewer.get(`/api/poles/${id}`)).json();
+    expect(profile.pole).toMatchObject({ asset_kind: 'lampu', host_pole_id: host, host_pole_no: poleNo, lamp_watt: 120, owner: 'PBT', feeder: 'FP UJI-1', status: 'baru' });
+    expect((await (await viewer.get(`/api/poles/${host}`)).json()).lamps).toEqual([expect.objectContaining({ id, no_tiang_rondaan: lampNo })]);
+
+    // Nombor sama dengan tiang dalam pencawang yang sama ditolak; tiang hos yang tiada ditolak.
+    expect((await op.post('/api/poles', { data: { asset_kind: 'lampu', substation_id: sub.id, no_tiang_rondaan: poleNo, lat: 3.03, lng: 101.53 } })).status()).toBe(409);
+    expect((await op.post('/api/poles', { data: { asset_kind: 'lampu', substation_id: sub.id, no_tiang_rondaan: uniq('LJ'), host_pole_no: 'TIADA-99', lat: 3.03, lng: 101.53 } })).status()).toBe(400);
+    // Defect tiang tidak sah untuk lampu, dan sebaliknya.
+    expect((await op.post(`/api/poles/${id}/rondaan`, { data: { defects: [{ category: 'PENGALIR_MIDSPAN' }] } })).status()).toBe(400);
+    expect((await op.post(`/api/poles/${host}/rondaan`, { data: { defects: [{ category: 'LAMPU_PADAM' }] } })).status()).toBe(400);
+
+    const geoRow = async () => ((await (await viewer.get('/api/poles/geo')).json()).poles as unknown[][]).find((r) => r[0] === id)!;
+    expect(await geoRow()).toEqual(expect.arrayContaining([id]));
+    expect((await geoRow()).slice(8)).toEqual([1, 1, host]); // lampu, menyala, tiang hos
+
+    const r = await (await op.post(`/api/poles/${id}/rondaan`, { data: { note: 'Rondaan malam', defects: [{ category: 'LAMPU_PADAM', severity: 'tinggi' }] } })).json();
+    const defectId = r.defect_ids[0];
+    expect((await geoRow())[9]).toBe(0); // padam
+    const p2 = await (await viewer.get(`/api/poles/${id}`)).json();
+    expect(p2.pole.status).toBe('defect');
+    expect(p2.defects[0]).toMatchObject({ category: 'LAMPU_PADAM', task_type: 'LAMPU' });
+    expect((await (await viewer.get('/api/stats')).json()).lamps.out).toBeGreaterThan(0);
+
+    await op.post(`/api/defects/${defectId}/start`, { data: {} });
+    expect((await geoRow())[9]).toBe(0);
+    await op.post(`/api/defects/${defectId}/complete`, { data: { note: 'Tukar mentol LED' } });
+    expect((await geoRow())[9]).toBe(1); // dibaiki, menyala semula
+    expect((await admin.post(`/api/defects/${defectId}/verify`, { data: {} })).status()).toBe(200);
+    expect((await (await viewer.get(`/api/poles/${id}`)).json()).pole.status).toBe('ok');
+
+    // Edit lampu: jenis aset tidak boleh ditukar; tiang hos boleh dibuang.
+    expect((await admin.patch(`/api/poles/${id}`, { data: { lamp_watt: 90, host_pole_no: null } })).status()).toBe(200);
+    const p3 = (await (await viewer.get(`/api/poles/${id}`)).json()).pole;
+    expect(p3).toMatchObject({ lamp_watt: 90, host_pole_id: null, asset_kind: 'lampu' });
+    await admin.patch(`/api/poles/${id}`, { data: { host_pole_id: host } });
+    // Padam tiang hos: lampu kekal, pautan dibuang.
+    expect((await admin2.delete(`/api/poles/${host}`)).status()).toBe(200);
+    expect((await (await viewer.get(`/api/poles/${id}`)).json()).pole).toMatchObject({ host_pole_id: null, asset_kind: 'lampu' });
+  });
+});
+
 test.describe('data', () => {
   test('import: semakan dahulu, kemudian import; ulang import tidak mengganda', async ({ playwright }) => {
     const admin = await apiAs(playwright, 'admin.sa');
@@ -211,8 +271,53 @@ test.describe('data', () => {
     expect(lines[0]).toContain('NAMA PENCAWANG,MAINHEAD,TEAM,FUNCTIONAL LOCATION,KOD PENCAWANG,No Tiang RONDAAN');
     const stats = await (await viewer.get('/api/stats')).json();
     const geo = await (await viewer.get('/api/poles/geo')).json();
-    expect(stats.total_poles).toBe(geo.poles.length);
-    expect(lines.length - 1).toBe(geo.poles.length);
+    // Payload peta mengandungi tiang (indeks jenis 0) dan lampu jalan (1); statistik mengira berasingan.
+    const poles = geo.poles.filter((r: unknown[]) => r[8] === 0).length;
+    const lamps = geo.poles.filter((r: unknown[]) => r[8] === 1).length;
+    expect(stats.total_poles).toBe(poles);
+    expect(stats.lamps.total).toBe(lamps);
+    expect(stats.lamps.out).toBe(geo.poles.filter((r: unknown[]) => r[8] === 1 && r[9] === 0).length);
+    expect(lines.length - 1).toBe(poles);
     expect(stats.total_poles).toBeGreaterThan(1000);
+    expect(lamps).toBeGreaterThan(300);
+
+    const lampCsv = (await (await viewer.get('/api/export.csv?kind=lampu')).text()).trim().split('\r\n');
+    expect(lampCsv[0]).toContain('NAMA PENCAWANG,MAINHEAD,TEAM,FUNCTIONAL LOCATION,KOD PENCAWANG,FEEDER PILLAR,No LAMPU,No TIANG HOS');
+    expect(lampCsv[0]).toContain('STATUS,TAG,MENYALA,');
+    expect(lampCsv[0]).toContain('LAMPU - Padam/Berkelip,LAMPU - Menyala Siang');
+    expect(lampCsv[0]).not.toContain('PENGALIR');
+    expect(lampCsv.length - 1).toBe(lamps);
+  });
+
+  test('import lampu jalan: dipaut ke tiang hos; no yang dipakai tiang ditolak', async ({ playwright }) => {
+    const admin = await apiAs(playwright, 'admin.sa');
+    const kod = `LJI${Date.now().toString(36).toUpperCase()}`;
+    // Tiang hos diimport dahulu.
+    await admin.post('/api/import', { data: { dry_run: false, rows: [{ pencawang: 'PE UJIAN LAMPU', kod, no_rondaan: 'N 1', lat: 3.05, lng: 101.52, defects: [] }] } });
+    const lamp = (no: string, extra: object = {}) => ({ pencawang: 'PE UJIAN LAMPU', kod, no_rondaan: no, lat: 3.05001, lng: 101.52001, defects: [], lamp_type: 'LED', lamp_watt: 90, owner: 'PBT', ...extra });
+    const rows = [
+      lamp('LJ 1', { host_no: 'N 1', feeder: 'FP 1', defects: ['LAMPU_PADAM'] }),
+      lamp('LJ 2'),
+      lamp('N 1'), // no sudah dipakai oleh tiang
+      lamp('LJ 3', { host_no: 'N 99' }), // tiang hos tiada
+      lamp('LJ 4', { defects: ['PENGALIR_MIDSPAN'] }), // defect tiang, bukan lampu
+    ];
+    const done = await (await admin.post('/api/import', { data: { kind: 'lampu', dry_run: false, rows } })).json();
+    expect(done).toMatchObject({ inserted: 2, updated: 0, errors: 3 });
+    const msgs = done.results.filter((r: { action: string }) => r.action === 'ralat').map((r: { message: string }) => r.message).join(' | ');
+    expect(msgs).toContain('sudah digunakan oleh tiang');
+    expect(msgs).toContain('N 99');
+    expect(msgs).toContain('tidak sah untuk lampu');
+
+    const list = (await (await admin.get(`/api/poles?q=${kod}&kind=lampu`)).json()).rows;
+    expect(list).toHaveLength(2);
+    const lj1 = list.find((r: { no_tiang_rondaan: string }) => r.no_tiang_rondaan === 'LJ 1');
+    expect(lj1).toMatchObject({ asset_kind: 'lampu', host_pole_no: 'N 1', feeder: 'FP 1', lamp_watt: 90, status: 'defect', lit: 0 });
+    const board = await (await admin.get('/api/defects/board?task_type=LAMPU')).json();
+    expect(board.columns.belum.some((d: { pole_id: number }) => d.pole_id === lj1.id)).toBe(true);
+    expect((await (await admin.get(`/api/poles?q=${kod}&kind=tiang`)).json()).total).toBe(1);
+    // Ulang import: dikemas kini, tidak diganda.
+    const again = await (await admin.post('/api/import', { data: { kind: 'lampu', dry_run: false, rows: rows.slice(0, 2) } })).json();
+    expect(again).toMatchObject({ inserted: 0, updated: 2 });
   });
 });

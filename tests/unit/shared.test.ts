@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import { hashPassword, newTagCode, passwordProblem, verifyPassword } from '../../shared/password';
-import { SAMPLE_GROUPS, samplePoles } from '../../shared/sample';
-import { csvCell, mapSavrRow, parseSavrDate, toCsv } from '../../shared/savr';
+import { SAMPLE_GROUPS, sampleLamps, samplePoles } from '../../shared/sample';
+import { csvCell, defectHeadersFor, mapSavrRow, parseSavrDate, toCsv } from '../../shared/savr';
 import { nextDefectStatus, poleStatusFrom, poleStep } from '../../shared/stages';
-import { PERMS, can } from '../../shared/types';
+import { DEFECT_CATEGORIES, PERMS, can, categoriesFor, defectTask } from '../../shared/types';
 import { ngon, rect, ribbon } from '../../src/map/geometry';
 import { buildStyle } from '../../src/map/style';
 
@@ -134,6 +134,72 @@ describe('data contoh', () => {
     });
     expect(total).toBeGreaterThan(1200);
     expect(total).toBeLessThan(1800);
+  });
+});
+
+describe('lampu jalan', () => {
+  it('kategori defect diasing ikut jenis aset; kerja lampu masuk papan LAMPU', () => {
+    const tiang = categoriesFor('tiang');
+    const lampu = categoriesFor('lampu');
+    expect(tiang).not.toContain('LAMPU_PADAM');
+    expect(tiang).toEqual(['TIANG_REPUT', 'TIANG_CONDONG', 'TIANG_NOMBOR', 'PENGALIR_MIDSPAN', 'PENGALIR_KAWASAN', 'IKLAN_HARAM', 'LAIN']);
+    expect(lampu).toEqual(expect.arrayContaining(['LAMPU_PADAM', 'LAMPU_SIANG', 'LAMPU_LANTERN', 'LAMPU_KABEL', 'LAIN']));
+    expect(lampu).not.toContain('PENGALIR_MIDSPAN');
+    expect(new Set([...tiang, ...lampu])).toEqual(new Set(DEFECT_CATEGORIES));
+    expect(defectTask('TIANG_CONDONG', 'tiang')).toBe('T1');
+    expect(defectTask('TIANG_CONDONG', 'lampu')).toBe('LAMPU');
+    expect(defectTask('LAMPU_PADAM', 'lampu')).toBe('LAMPU');
+    // Format eksport tiang tidak berubah (keserasian dengan fail SAVR sedia ada).
+    expect(defectHeadersFor('tiang')).toEqual(['TIANG - Reput/Retak', 'TIANG - Condong', 'TIANG - Nombor Pudar', 'PENGALIR - Mid-Span', 'PENGALIR - Kawasan', 'IKLAN HARAM', 'LAIN-LAIN']);
+  });
+
+  it('baris import lampu: atribut lampu, tiang hos dan defect lampu dibaca; defect tiang diabaikan', () => {
+    const r = mapSavrRow(
+      {
+        'NAMA PENCAWANG': 'PE JITU 125', 'KOD PENCAWANG': 'JITU125', 'FEEDER PILLAR': 'FP JITU125-1', 'No LAMPU': 'LJ 4/2', 'No TIANG HOS': 'N 4/2',
+        'JENIS LAMPU': 'LED', WATT: '90', PEMILIK: 'PBT', 'NO AKAUN': '220012345678', 'JENIS LENGAN': 'Lengan tunggal', 'PANJANG LENGAN (m)': '1,5',
+        'TINGGI (m)': 7.5, KAWALAN: 'Photocell', LATITUDE: 3.03, LONGITUDE: 101.53,
+        'LAMPU - Padam/Berkelip': 1, 'LAMPU - Menyala Siang': '', 'PENGALIR - Mid-Span': 1,
+      },
+      'lampu',
+    );
+    expect(r.row).toMatchObject({
+      kod: 'JITU125', no_rondaan: 'LJ 4/2', host_no: 'N 4/2', feeder: 'FP JITU125-1', lamp_type: 'LED', lamp_watt: 90, owner: 'PBT',
+      account_no: '220012345678', arm_type: 'Lengan tunggal', arm_length_m: 1.5, height_m: 7.5, control_type: 'Photocell', defects: ['LAMPU_PADAM'],
+    });
+    expect(mapSavrRow({ 'NAMA PENCAWANG': 'A', 'KOD PENCAWANG': 'B', LATITUDE: 3, LONGITUDE: 101 }, 'lampu').error).toMatch(/No LAMPU/);
+    // Fail tiang tidak membaca lajur lampu.
+    expect(mapSavrRow({ 'NAMA PENCAWANG': 'A', 'KOD PENCAWANG': 'B', 'No Tiang RONDAAN': 'N 1', LATITUDE: 3, LONGITUDE: 101, WATT: 90 }).row).not.toHaveProperty('lamp_watt');
+  });
+
+  it('data contoh lampu: deterministik, no unik (termasuk berbanding tiang), hos sah, tiang contoh tidak berubah', () => {
+    const now = Date.UTC(2026, 10, 26);
+    let total = 0;
+    let attached = 0;
+    SAMPLE_GROUPS.forEach((_, g) => {
+      const poles = samplePoles(g, now);
+      const lamps = sampleLamps(g, now, poles);
+      expect(sampleLamps(g, now)).toEqual(lamps);
+      expect(samplePoles(g, now)).toEqual(poles);
+      const nos = new Set(poles.map((p) => p.no));
+      for (const l of lamps) {
+        expect(nos.has(l.no)).toBe(false);
+        nos.add(l.no);
+        if (l.host >= 0) {
+          attached++;
+          expect(poles[l.host].type).toBe('LV + Lampu Jalan');
+          // Lantern tergantung dekat tiang hos.
+          const dLat = (l.lat - poles[l.host].lat) * 111320;
+          const dLng = (l.lng - poles[l.host].lng) * 111320 * Math.cos((l.lat * Math.PI) / 180);
+          expect(Math.hypot(dLat, dLng)).toBeLessThan(3);
+        }
+        if (!l.rondaanAt) expect(l.defects).toHaveLength(0);
+        for (const d of l.defects) expect(categoriesFor('lampu')).toContain(d.category);
+      }
+      total += lamps.length;
+    });
+    expect(total).toBeGreaterThan(300);
+    expect(attached).toBeGreaterThan(total / 2);
   });
 });
 

@@ -1,7 +1,7 @@
 # Revotech Asset Tag Manager
 
-Sistem pengurusan aset tiang dan respons defect: peta 3D, profil setiap tiang, timeline stage,
-tugasan senggaraan dan kawalan akses ikut role.
+Sistem pengurusan aset tiang dan lampu jalan serta respons defect: peta 3D, profil setiap aset,
+timeline stage, tugasan senggaraan dan kawalan akses ikut role.
 
 ## Ciri utama
 
@@ -12,8 +12,27 @@ tugasan senggaraan dan kawalan akses ikut role.
   Setiap peristiwa direkod dengan masa, pelaku dan gambar.
 - **Tugasan (DRS)**: papan Belum / Sedang / Selesai / Disahkan ikut jenis tugasan (T1, T2, Rentis, Cat Tiang).
 - **Dashboard** boleh dicetak sebagai laporan (Cetak → Simpan sebagai PDF).
-- **Import / eksport** CSV dan Excel dalam format lajur SENARAI TIANG SAVR.
+- **Lampu jalan** sebagai aset tersendiri (tag QR, profil, defect, stages dan gambar sendiri). Lihat bahagian di bawah.
+- **Import / eksport** CSV dan Excel dalam format lajur SENARAI TIANG SAVR dan SENARAI LAMPU JALAN.
 - **Audit log** untuk setiap tindakan penting.
+
+## Lampu jalan
+
+- **Model data**: lampu disimpan dalam jadual aset `poles` dengan `asset_kind = 'lampu'` (migrasi `0002_lampu_jalan.sql`),
+  jadi tag QR, profil, stages, gambar, skop zon, kebenaran role dan audit berfungsi sama seperti tiang.
+- **Atribut**: jenis lampu & watt, pemilik & no akaun/meter, jenis & panjang lengan, tinggi pemasangan,
+  sumber bekalan (pencawang + feeder pillar) dan kawalan (photocell/timer/smart controller).
+- **Tiang hos**: lampu boleh dipautkan ke tiang TNB yang menampungnya (butang "Pasang lampu" di profil tiang,
+  atau lajur `No TIANG HOS` semasa import), atau berdiri sendiri (tiang lampu PBT). Padam tiang hos tidak memadam lampu.
+- **Defect lampu**: Padam / Berkelip, Menyala Siang, Lantern / Lengan Rosak, Kabel / Pendawaian (serta Condong,
+  Reput, Iklan Haram, Lain-lain). Semua kerja lampu masuk jenis tugasan **Lampu Jalan** di papan tugasan.
+- **Peta**: layer Tiang dan Lampu jalan boleh dihidup/matikan berasingan. Lampu ditanda ikon berlian (warna ikut status),
+  lampu 3D (lengan + lantern) pada zum dekat, dan **kesan cahaya malam**: bulatan cahaya untuk lampu menyala,
+  tompok gelap untuk lampu padam (defect "Padam" yang belum siap). Lebih jelas pada peta Gelap. Togol dengan butang mentol.
+- **Senarai, dashboard, eksport**: tab Lampu jalan di Senarai (tapisan "Padam sahaja"), seksyen Lampu Jalan di dashboard,
+  dan `GET /api/export.csv?kind=lampu`.
+- **Had**: no lampu dan no tiang berkongsi ruang nombor dalam satu pencawang (cth. lampu tidak boleh bernombor "N 1"
+  jika tiang "N 1" sudah wujud di pencawang yang sama). Guna awalan seperti `LJ`.
 
 ## Role
 
@@ -83,7 +102,8 @@ ujian pelayar. Tile peta luar disekat semasa ujian, jadi ia tidak bergantung pad
 
 Sumber berikut sudah dicipta dalam akaun Cloudflare dan dirujuk dalam `wrangler.jsonc`:
 
-- D1 `revotech-asset-tag-db` (skema `migrations/0001_init.sql` sudah dipasang, dengan satu akaun Super Admin)
+- D1 `revotech-asset-tag-db` (skema `migrations/0001_init.sql` sudah dipasang, dengan satu akaun Super Admin).
+  **Migrasi `0002_lampu_jalan.sql` perlu dipasang**: `npm run db:remote` sebelum deploy versi ini.
 - R2 `revotech-asset-tag-photos`
 
 Yang tinggal ialah deploy Worker `revotech-asset-tag`. Cara paling mudah ialah **Workers Builds**
@@ -113,7 +133,7 @@ Masukkan hash itu ke jadual `users` dengan `role = 'super_admin'` dan `must_chan
 
 ## Data contoh
 
-Kira-kira 1,500 tiang di sepanjang jalan sebenar Seksyen 25, Shah Alam. Geometri jalan dari
+Kira-kira 1,500 tiang dan 530 lampu jalan (≈390 pada tiang TNB, ≈140 tiang lampu PBT) di sepanjang jalan sebenar Seksyen 25, Shah Alam. Geometri jalan dari
 OpenStreetMap (© OpenStreetMap contributors, ODbL). Nama pencawang, nombor tiang dan defect adalah rekaan.
 Padam di Pengguna & Tetapan → Data contoh bila data sebenar sudah masuk.
 

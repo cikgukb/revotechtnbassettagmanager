@@ -37,11 +37,11 @@ const M_PER_DEG = 111320;
 const SPACING_M = 36;
 const SIDE_OFFSET_M = 3.2;
 
-/** Titik setiap SPACING_M sepanjang garisan jalan, dianjak ke tepi jalan. */
-function walk(line: [number, number][]): [number, number][] {
+/** Titik setiap `spacing` meter sepanjang garisan jalan, dianjak ke tepi jalan (`side` 1 = kanan, -1 = kiri). */
+function walk(line: [number, number][], side = 1, spacing = SPACING_M, start = 14): [number, number][] {
   const k = Math.cos((line[0][1] * Math.PI) / 180);
   const out: [number, number][] = [];
-  let next = 14;
+  let next = start;
   let travelled = 0;
   for (let i = 1; i < line.length; i++) {
     const ax = line[i - 1][0] * M_PER_DEG * k, ay = line[i - 1][1] * M_PER_DEG;
@@ -51,10 +51,10 @@ function walk(line: [number, number][]): [number, number][] {
     const ux = (bx - ax) / seg, uy = (by - ay) / seg;
     while (next <= travelled + seg) {
       const d = next - travelled;
-      const x = ax + ux * d + uy * SIDE_OFFSET_M;
-      const y = ay + uy * d - ux * SIDE_OFFSET_M;
+      const x = ax + ux * d + uy * SIDE_OFFSET_M * side;
+      const y = ay + uy * d - ux * SIDE_OFFSET_M * side;
       out.push([+(x / (M_PER_DEG * k)).toFixed(7), +(y / M_PER_DEG).toFixed(7)]);
-      next += SPACING_M;
+      next += spacing;
     }
     travelled += seg;
   }
@@ -163,4 +163,125 @@ function countPoles(lines: Street[]): number {
     countCache.set(lines, c);
   }
   return c;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Lampu jalan contoh: lampu pada tiang TNB jenis "LV + Lampu Jalan", ditambah tiang lampu PBT
+// berdiri sendiri di seberang jalan pada sebahagian jalan. Semua nombor, akaun dan defect REKAAN.
+// ---------------------------------------------------------------------------------------------
+export interface SampleLamp {
+  no: string; street: string; lat: number; lng: number;
+  /** indeks tiang hos dalam senarai samplePoles(), atau -1 untuk tiang lampu sendiri */
+  host: number;
+  postType: string; lampType: string; watt: number; owner: string; account: string;
+  arm: string; armLength: number; height: number; control: string; feeder: string; year: number;
+  createdAt: string; rondaanAt: string | null; defects: SampleDefect[];
+}
+
+const LAMP_CATS: [DefectCategory, number][] = [
+  ['LAMPU_PADAM', 0.45], ['LAMPU_LANTERN', 0.2], ['LAMPU_SIANG', 0.15], ['LAMPU_KABEL', 0.12], ['IKLAN_HARAM', 0.08],
+];
+const LAMP_SPEC: [string, number[], number][] = [['LED', [60, 90, 120], 0.55], ['SON (Sodium)', [70, 150], 0.35], ['Metal Halide', [150, 250], 0.1]];
+const STANDALONE_SPACING_M = 70;
+
+/** Anjak titik `m` meter ke arah (dx, dy) yang dinormalkan, dalam meter tempatan. */
+function nudge(lng: number, lat: number, dx: number, dy: number, m: number): [number, number] {
+  const k = Math.cos((lat * Math.PI) / 180);
+  const len = Math.hypot(dx, dy) || 1;
+  return [+(lng + ((dx / len) * m) / (M_PER_DEG * k)).toFixed(7), +(lat + ((dy / len) * m) / M_PER_DEG).toFixed(7)];
+}
+
+/**
+ * Jana lampu jalan untuk satu pencawang contoh. Deterministik dan tidak mengubah tiang contoh
+ * (guna penjana rawak berasingan). `poles` ialah hasil samplePoles() untuk kumpulan yang sama.
+ */
+export function sampleLamps(group: number, nowMs: number, poles: SamplePole[] = samplePoles(group, nowMs)): SampleLamp[] {
+  const rnd = mulberry32(31337 + group * 7907);
+  const g = SAMPLE_GROUPS[group];
+  const lines = data.streets.filter((s) => s.g === group);
+  const out: SampleLamp[] = [];
+  const progress = PROGRESS[group] ?? 1;
+  const dayStart = Math.floor((nowMs + 8 * 3600_000) / 86400_000) * 86400_000 - 8 * 3600_000;
+  const account = (fp: number) => `22${String(1000000 + ((group * 37 + fp * 101) % 9000000)).padStart(8, '0')}`;
+  // Rondaan lampu dibuat waktu malam (8 malam hingga 11.30 malam waktu Malaysia).
+  let night = dayStart - (12 - group) * 86400_000 + 20 * 3600_000;
+  const nightAt = () => {
+    night += 60_000 + Math.floor(rnd() * 60_000);
+    const local = new Date(night + 8 * 3600_000);
+    if (local.getUTCHours() === 23 && local.getUTCMinutes() >= 30) night += 20.5 * 3600_000;
+    if (night > nowMs - 600_000) night = nowMs - 600_000 - Math.floor(rnd() * 3600_000);
+    return new Date(night).toISOString();
+  };
+  const spec = () => {
+    let r = rnd();
+    for (const [type, watts, w] of LAMP_SPEC) {
+      if (r < w) return { type, watt: watts[Math.floor(rnd() * watts.length)] };
+      r -= w;
+    }
+    return { type: 'LED', watt: 90 };
+  };
+  const defectsFor = (rondaanAt: string | null): SampleDefect[] => {
+    if (!rondaanAt || rnd() >= 0.2) return [];
+    const category = pick(rnd, LAMP_CATS);
+    const status = pick(rnd, STATUSES);
+    const t0 = Date.parse(rondaanAt);
+    const cap = (ms: number) => new Date(Math.min(ms, nowMs - 60_000)).toISOString();
+    const def: SampleDefect = { category, severity: category === 'LAMPU_KABEL' ? 'tinggi' : rnd() < 0.5 ? 'sederhana' : 'rendah', status, reportedAt: rondaanAt };
+    if (status !== 'belum') def.startedAt = cap(t0 + (0.5 + rnd() * 2) * 86400_000);
+    if (status === 'selesai' || status === 'disahkan') def.completedAt = cap(Date.parse(def.startedAt!) + (1 + rnd() * 4) * 3600_000);
+    if (status === 'disahkan') def.verifiedAt = cap(Date.parse(def.completedAt!) + (4 + rnd() * 20) * 3600_000);
+    return [def];
+  };
+
+  // 1) Lampu pada tiang TNB: lantern tergantung ~1.5 m ke arah jalan dari tiang hos.
+  const hosts = poles.map((p, i) => ({ p, i })).filter(({ p }) => p.type === 'LV + Lampu Jalan');
+  const total = hosts.length + lines.reduce((n, l, li) => n + (li % 5 === 0 ? walk(l.p, -1, STANDALONE_SPACING_M, 30).length : 0), 0);
+  hosts.forEach(({ p, i }) => {
+    const nextIdx = poles.findIndex((q) => q.prev === i);
+    const a = p.prev >= 0 ? poles[p.prev] : p;
+    const b = p.prev >= 0 ? p : nextIdx >= 0 ? poles[nextIdx] : p;
+    const k = Math.cos((p.lat * Math.PI) / 180);
+    const ux = (b.lng - a.lng) * k, uy = b.lat - a.lat;
+    // Tiang di sebelah kanan jalan, jadi arah ke tengah jalan ialah (-uy, ux).
+    const [lng, lat] = ux || uy ? nudge(p.lng, p.lat, -uy, ux, 1.5) : [p.lng, p.lat];
+    const inspected = out.length / Math.max(1, total) < progress;
+    const rondaanAt = inspected ? nightAt() : null;
+    const s = spec();
+    const fp = 1 + (out.length % 3);
+    out.push({
+      no: `LJ ${p.no.replace(/^N\s*/, '')}`,
+      street: p.street, lat, lng, host: i,
+      postType: 'Pada tiang TNB', lampType: s.type, watt: s.watt,
+      owner: rnd() < 0.85 ? 'PBT' : 'TNB', account: account(fp),
+      arm: 'Lengan tunggal', armLength: rnd() < 0.6 ? 1.5 : 2, height: 7.5,
+      control: rnd() < 0.8 ? 'Photocell' : 'Timer', feeder: `FP ${g.code}-${fp}`,
+      year: Math.max(p.year, 2000 + Math.floor(rnd() * 24)),
+      createdAt: new Date(Date.parse(p.createdAt) + 30_000).toISOString(),
+      rondaanAt, defects: defectsFor(rondaanAt),
+    });
+  });
+
+  // 2) Tiang lampu PBT berdiri sendiri di seberang jalan, pada satu daripada lima jalan.
+  lines.forEach((line, li) => {
+    if (li % 5 !== 0) return;
+    walk(line.p, -1, STANDALONE_SPACING_M, 30).forEach((pt, pi) => {
+      const inspected = out.length / Math.max(1, total) < progress;
+      const rondaanAt = inspected ? nightAt() : null;
+      const led = rnd() < 0.7;
+      const fp = 4 + (li % 2);
+      out.push({
+        no: `LJP ${li + 1}/${pi + 1}`,
+        street: line.n, lng: pt[0], lat: pt[1], host: -1,
+        postType: rnd() < 0.6 ? 'Tiang besi galvani' : 'Tiang oktagon',
+        lampType: led ? 'LED' : 'SON (Sodium)', watt: led ? (rnd() < 0.5 ? 90 : 120) : 150,
+        owner: 'PBT', account: account(fp),
+        arm: rnd() < 0.7 ? 'Lengan tunggal' : 'Lengan berkembar', armLength: 2.5, height: 10,
+        control: rnd() < 0.75 ? 'Photocell' : 'Smart controller', feeder: `FP ${g.code}-${fp}`,
+        year: 2008 + Math.floor(rnd() * 17),
+        createdAt: new Date(dayStart - 19 * 86400_000 + out.length * 60_000).toISOString(),
+        rondaanAt, defects: defectsFor(rondaanAt),
+      });
+    });
+  });
+  return out;
 }

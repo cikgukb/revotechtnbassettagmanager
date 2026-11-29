@@ -1,6 +1,6 @@
 // Gaya peta. Semua sumber tile adalah percuma dan tanpa kunci API.
 // Untuk tukar pembekal imej satelit, ubah SATELLITE sahaja.
-import type { StyleSpecification } from 'maplibre-gl';
+import type { ExpressionSpecification, StyleSpecification } from 'maplibre-gl';
 import { POLE_STATUS, POLE_STATUS_COLOR } from '../../shared/types';
 
 export const VECTOR_TILEJSON = 'https://tiles.openfreemap.org/planet';
@@ -20,8 +20,18 @@ export const statusColor = ['match', ['get', 's'], ...POLE_STATUS.flatMap((s, i)
 
 export const LAYERS_3D_MINZOOM = 16.5;
 export const BEACON_MINZOOM = 13.5;
-/** Lapisan yang boleh diklik untuk buka profil tiang. */
-export const PICK_LAYERS = ['pt', 'pt-ground', 'poles-3d'];
+/** Lapisan yang boleh diklik untuk buka profil tiang / lampu. */
+export const PICK_LAYERS = ['pt', 'pt-ground', 'poles-3d', 'lamp-pt'];
+/** Lapisan kesan cahaya malam (boleh dihidup/matikan). */
+export const GLOW_LAYERS = ['lamp-dark', 'lamp-glow', 'lamp-core'];
+export const LAMP_COLOR = '#facc15';
+
+/**
+ * Jejari bulatan cahaya (piksel) ikut zum. Pada zum dekat kira-kira 12 m di tanah; pada zum sederhana
+ * sengaja dibesarkan supaya jalan yang terang dan yang gelap boleh dibezakan sepintas lalu.
+ */
+const glowRadius = (f: number) => ['interpolate', ['exponential', 1.6], ['zoom'], 14, 5 * f, 16, 14 * f, 18, 30 * f, 20, 85 * f, 22, 320 * f] as unknown as number;
+const NOT_CLUSTER: ExpressionSpecification = ['!', ['has', 'point_count']];
 
 export function buildStyle(): StyleSpecification {
   return {
@@ -42,6 +52,17 @@ export function buildStyle(): StyleSpecification {
           // bilangan tiang dalam kluster yang belum disenggara / masih ada kerja terbuka
           nDefect: ['+', ['case', ['==', ['get', 's'], 2], 1, 0]],
           nOpen: ['+', ['case', ['>=', ['get', 's'], 2], 1, 0]],
+        },
+      },
+      lamps: {
+        type: 'geojson',
+        data: EMPTY,
+        cluster: true,
+        clusterMaxZoom: 14,
+        clusterRadius: 40,
+        clusterProperties: {
+          nDefect: ['+', ['case', ['==', ['get', 's'], 2], 1, 0]],
+          nOut: ['+', ['case', ['==', ['get', 'l'], 0], 1, 0]],
         },
       },
       p3d: { type: 'geojson', data: EMPTY, tolerance: 0 },
@@ -91,6 +112,23 @@ export function buildStyle(): StyleSpecification {
         paint: { 'text-color': '#cbd5e1', 'text-halo-color': '#07101f', 'text-halo-width': 1.6 },
       },
 
+      // ---- Lampu jalan: kesan cahaya malam di tanah (dilukis di bawah tiang) ----
+      {
+        id: 'lamp-dark', type: 'circle', source: 'lamps', minzoom: 15,
+        filter: ['all', NOT_CLUSTER, ['==', ['get', 'l'], 0]],
+        paint: { 'circle-color': '#020617', 'circle-radius': glowRadius(0.7), 'circle-opacity': 0.5, 'circle-blur': 0.8, 'circle-pitch-alignment': 'map' },
+      },
+      {
+        id: 'lamp-glow', type: 'circle', source: 'lamps', minzoom: 14,
+        filter: ['all', NOT_CLUSTER, ['==', ['get', 'l'], 1]],
+        paint: { 'circle-color': '#fbbf24', 'circle-radius': glowRadius(1), 'circle-opacity': 0.35, 'circle-blur': 1, 'circle-pitch-alignment': 'map' },
+      },
+      {
+        id: 'lamp-core', type: 'circle', source: 'lamps', minzoom: 14,
+        filter: ['all', NOT_CLUSTER, ['==', ['get', 'l'], 1]],
+        paint: { 'circle-color': '#fef9c3', 'circle-radius': glowRadius(0.32), 'circle-opacity': 0.5, 'circle-blur': 0.7, 'circle-pitch-alignment': 'map' },
+      },
+
       // ---- Tiang ----
       // Tiang bermasalah: tiang cahaya lut sinar yang nampak dari jauh.
       {
@@ -136,6 +174,37 @@ export function buildStyle(): StyleSpecification {
       {
         id: 'poles-3d', type: 'fill-extrusion', source: 'p3d', minzoom: LAYERS_3D_MINZOOM,
         paint: { 'fill-extrusion-color': ['to-color', ['get', 'c']], 'fill-extrusion-height': ['get', 'h'], 'fill-extrusion-base': ['get', 'b'], 'fill-extrusion-opacity': 1 },
+      },
+      // ---- Lampu jalan: kluster, ikon (berlian ikut warna status) dan label ----
+      {
+        id: 'lamp-cluster', type: 'circle', source: 'lamps', filter: ['has', 'point_count'],
+        paint: {
+          'circle-color': ['case', ['>', ['get', 'nDefect'], 0], POLE_STATUS_COLOR.defect, LAMP_COLOR],
+          'circle-radius': ['step', ['get', 'point_count'], 11, 25, 14, 100, 18],
+          'circle-stroke-color': '#0c1626',
+          'circle-stroke-width': 2.5,
+          'circle-opacity': 0.95,
+          'circle-translate': [0, -18],
+        },
+      },
+      {
+        id: 'lamp-cluster-count', type: 'symbol', source: 'lamps', filter: ['has', 'point_count'],
+        layout: { 'text-field': ['to-string', ['get', 'point_count_abbreviated']], 'text-font': FONT_BOLD, 'text-size': 10, 'text-allow-overlap': true, 'text-offset': [0, -1.6] },
+        paint: { 'text-color': '#0c1626' },
+      },
+      {
+        id: 'lamp-pt', type: 'symbol', source: 'lamps', filter: NOT_CLUSTER,
+        layout: {
+          'icon-image': ['concat', 'lamp-', ['to-string', ['get', 's']]],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 14, 0.65, 17, 0.95, 20, 1.25],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+        },
+      },
+      {
+        id: 'lamp-label', type: 'symbol', source: 'lamps', minzoom: 17.8, filter: NOT_CLUSTER,
+        layout: { 'text-field': ['get', 'no'], 'text-font': FONT_BOLD, 'text-size': 10, 'text-offset': [0, -1.5], 'text-anchor': 'bottom', 'text-optional': true },
+        paint: { 'text-color': '#fde68a', 'text-halo-color': '#07101f', 'text-halo-width': 1.6 },
       },
       {
         id: 'sel-beam', type: 'fill-extrusion', source: 'sel', filter: ['==', ['geometry-type'], 'Polygon'],

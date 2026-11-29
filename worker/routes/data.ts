@@ -1,14 +1,14 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { newTagCode, randomToken } from '../../shared/password';
-import { DEFECT_COLUMNS, toCsv } from '../../shared/savr';
+import { DEFECT_COLUMNS, LAMP_COLUMNS, SAVR_COLUMNS, toCsv } from '../../shared/savr';
 import { recomputePoleSql } from '../../shared/stages';
 import {
-  DEFECT_CATEGORIES, DEFECT_CATEGORY_INFO, POLE_STATUS, POLE_STATUS_LABEL,
-  type Meta, type PoleRow, type PoleStatus, type Stats,
+  ASSET_KINDS, ASSET_NOUN, type AssetKind, DEFECT_CATEGORIES, DEFECT_CATEGORY_INFO, POLE_STATUS, POLE_STATUS_LABEL,
+  type Meta, type PoleRow, type PoleStatus, type Stats, categoriesFor, defectTask,
 } from '../../shared/types';
 import { type AppEnv, auditStmt, bad, bumpRev, notFound, now, readJson, requirePerm, zoneScope } from '../lib';
-import { POLE_SELECT } from './poles';
+import { POLE_SELECT, lampLitSql } from './poles';
 
 const data = new Hono<AppEnv>();
 
@@ -43,7 +43,7 @@ data.get('/stats', async (c) => {
   const e = zoneScope(u, 'e.zone_id');
   const since = new Date(Date.now() - 13 * 86400_000 + 8 * 3600_000).toISOString().slice(0, 10);
   const res = await db.batch([
-    db.prepare(`SELECT p.status, COUNT(*) AS n FROM poles p WHERE p.deleted_at IS NULL AND ${p.sql} GROUP BY p.status`).bind(...p.args),
+    db.prepare(`SELECT p.status, COUNT(*) AS n FROM poles p WHERE p.deleted_at IS NULL AND p.asset_kind = 'tiang' AND ${p.sql} GROUP BY p.status`).bind(...p.args),
     db.prepare(`SELECT d.task_type, d.status, COUNT(*) AS n FROM defects d JOIN poles p ON p.id = d.pole_id WHERE p.deleted_at IS NULL AND ${d.sql} GROUP BY d.task_type, d.status`).bind(...d.args),
     db.prepare(`SELECT d.category, COUNT(*) AS n, SUM(d.status != 'disahkan') AS open FROM defects d JOIN poles p ON p.id = d.pole_id WHERE p.deleted_at IS NULL AND ${d.sql} GROUP BY d.category ORDER BY n DESC`).bind(...d.args),
     db.prepare(
@@ -51,13 +51,13 @@ data.get('/stats', async (c) => {
               SUM(p.last_rondaan_at IS NOT NULL) AS dironda, SUM(p.open_defects) AS open_defects,
               SUM(p.total_defects - p.open_defects) AS closed_defects
        FROM poles p LEFT JOIN teams t ON t.id = p.team_id
-       WHERE p.deleted_at IS NULL AND ${p.sql} GROUP BY p.team_id ORDER BY team_name`,
+       WHERE p.deleted_at IS NULL AND p.asset_kind = 'tiang' AND ${p.sql} GROUP BY p.team_id ORDER BY team_name`,
     ).bind(...p.args),
     db.prepare(
       `SELECT s.id, s.name, s.code, COUNT(p.id) AS poles,
               COALESCE(SUM(p.status IN ('defect', 'sedang', 'selesai')), 0) AS problem,
               COALESCE(SUM(p.last_rondaan_at IS NOT NULL), 0) AS dironda
-       FROM substations s LEFT JOIN poles p ON p.substation_id = s.id AND p.deleted_at IS NULL
+       FROM substations s LEFT JOIN poles p ON p.substation_id = s.id AND p.deleted_at IS NULL AND p.asset_kind = 'tiang'
        WHERE ${s.sql} GROUP BY s.id ORDER BY problem DESC, s.name`,
     ).bind(...s.args),
     // Hari dikira ikut waktu Malaysia (UTC+8).
@@ -70,12 +70,38 @@ data.get('/stats', async (c) => {
        FROM stage_events e JOIN poles p ON p.id = e.pole_id
        WHERE ${e.sql} AND p.deleted_at IS NULL ORDER BY e.at DESC, e.id DESC LIMIT 15`,
     ).bind(...e.args),
+    // ---- Lampu jalan ----
+    db.prepare(
+      `SELECT p.status, COUNT(*) AS n, SUM(${lampLitSql('p')} = 0) AS out
+       FROM poles p WHERE p.deleted_at IS NULL AND p.asset_kind = 'lampu' AND ${p.sql} GROUP BY p.status`,
+    ).bind(...p.args),
+    db.prepare(
+      `SELECT COALESCE(p.lamp_type, 'Tidak dinyatakan') AS lamp_type, COUNT(*) AS n, COALESCE(SUM(p.lamp_watt), 0) AS watt
+       FROM poles p WHERE p.deleted_at IS NULL AND p.asset_kind = 'lampu' AND ${p.sql} GROUP BY 1 ORDER BY n DESC`,
+    ).bind(...p.args),
+    db.prepare(
+      `SELECT COALESCE(p.owner, 'Tidak dinyatakan') AS owner, COUNT(*) AS n
+       FROM poles p WHERE p.deleted_at IS NULL AND p.asset_kind = 'lampu' AND ${p.sql} GROUP BY 1 ORDER BY n DESC`,
+    ).bind(...p.args),
   ]);
   const poles = Object.fromEntries(POLE_STATUS.map((st) => [st, 0])) as Record<PoleStatus, number>;
   for (const r of res[0].results as { status: PoleStatus; n: number }[]) poles[r.status] = r.n;
+  const lampStatus = Object.fromEntries(POLE_STATUS.map((st) => [st, 0])) as Record<PoleStatus, number>;
+  let lampsOut = 0;
+  for (const r of res[7].results as { status: PoleStatus; n: number; out: number }[]) {
+    lampStatus[r.status] = r.n;
+    lampsOut += r.out ?? 0;
+  }
   const stats: Stats = {
     poles,
     total_poles: Object.values(poles).reduce((a, b) => a + b, 0),
+    lamps: {
+      status: lampStatus,
+      total: Object.values(lampStatus).reduce((a, b) => a + b, 0),
+      out: lampsOut,
+      by_type: res[8].results as Stats['lamps']['by_type'],
+      by_owner: res[9].results as Stats['lamps']['by_owner'],
+    },
     tasks: res[1].results as Stats['tasks'],
     categories: res[2].results as Stats['categories'],
     teams: res[3].results as Stats['teams'],
@@ -92,8 +118,11 @@ data.get('/export.csv', requirePerm('data.export'), async (c) => {
   const db = c.env.DB;
   const p = zoneScope(u, 'p.zone_id');
   const d = zoneScope(u, 'd.zone_id');
+  const kindQ = c.req.query('kind');
+  const kind: AssetKind = (ASSET_KINDS as readonly string[]).includes(kindQ ?? '') ? (kindQ as AssetKind) : 'tiang';
+  const lamp = kind === 'lampu';
   const [poles, counts] = await db.batch([
-    db.prepare(`${POLE_SELECT} WHERE p.deleted_at IS NULL AND ${p.sql} ORDER BY s.name, p.id LIMIT 50000`).bind(...p.args),
+    db.prepare(`${POLE_SELECT.replace('SELECT p.id,', `SELECT ${lampLitSql('p')} AS lit, p.id,`)} WHERE p.deleted_at IS NULL AND p.asset_kind = ? AND ${p.sql} ORDER BY s.name, p.id LIMIT 50000`).bind(kind, ...p.args),
     db.prepare(`SELECT d.pole_id, d.category, COUNT(*) AS n FROM defects d WHERE d.status != 'disahkan' AND ${d.sql} GROUP BY d.pole_id, d.category`).bind(...d.args),
   ]);
   const byPole = new Map<number, Record<string, number>>();
@@ -102,26 +131,31 @@ data.get('/export.csv', requirePerm('data.export'), async (c) => {
     m[r.category] = r.n;
     byPole.set(r.pole_id, m);
   }
-  const header = [
-    'NAMA PENCAWANG', 'MAINHEAD', 'TEAM', 'FUNCTIONAL LOCATION', 'KOD PENCAWANG', 'No Tiang RONDAAN', 'No Tiang LAMA', 'DATE / TIME',
-    'NAMA JALAN', 'JENIS TIANG', 'BAHAN', 'TINGGI (m)', 'TAHUN PASANG', 'LATITUDE', 'LONGITUDE', 'STATUS', 'TAG',
-    ...DEFECT_CATEGORIES.map((cat) => DEFECT_COLUMNS[cat]),
-  ];
-  const rows = (poles.results as PoleRow[]).map((r) => {
+  const cats = categoriesFor(kind);
+  // Lajur sama seperti format import, ditambah STATUS, TAG (dan MENYALA untuk lampu) serta lajur defect.
+  const cols = (lamp ? LAMP_COLUMNS : SAVR_COLUMNS).filter((col) => col.key !== 'latlng');
+  const header = [...cols.map((col) => col.header), 'STATUS', 'TAG', ...(lamp ? ['MENYALA'] : []), ...cats.map((cat) => DEFECT_COLUMNS[cat])];
+  const rows = (poles.results as (PoleRow & { lit: number })[]).map((r) => {
     const dc = byPole.get(r.id) ?? {};
+    const value: Record<string, unknown> = {
+      pencawang: r.substation_name, mainhead: r.zone_name, team: r.team_name, functional_location: r.functional_location, kod: r.substation_code,
+      no_rondaan: r.no_tiang_rondaan, no_lama: r.no_tiang_lama, rondaan_at: r.last_rondaan_at, street: r.street, pole_type: r.pole_type,
+      material: r.material, height_m: r.height_m, install_year: r.install_year, lat: r.lat, lng: r.lng,
+      host_no: r.host_pole_no, feeder: r.feeder, lamp_type: r.lamp_type, lamp_watt: r.lamp_watt, owner: r.owner, account_no: r.account_no,
+      arm_type: r.arm_type, arm_length_m: r.arm_length_m, control_type: r.control_type,
+    };
     return [
-      r.substation_name, r.zone_name, r.team_name, r.functional_location, r.substation_code, r.no_tiang_rondaan, r.no_tiang_lama,
-      r.last_rondaan_at, r.street, r.pole_type, r.material, r.height_m, r.install_year, r.lat, r.lng, POLE_STATUS_LABEL[r.status], r.tag_code,
-      ...DEFECT_CATEGORIES.map((cat) => dc[cat] ?? ''),
+      ...cols.map((col) => value[col.key] ?? null), POLE_STATUS_LABEL[r.status], r.tag_code, ...(lamp ? [r.lit ? 'Ya' : 'Tidak'] : []),
+      ...cats.map((cat) => dc[cat] ?? ''),
     ];
   });
-  await auditStmt(db, u, 'data.export', 'pole', null, { rows: rows.length }).run();
+  await auditStmt(db, u, 'data.export', 'pole', null, { kind, rows: rows.length }).run();
   const day = new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
   // BOM supaya Excel baca UTF-8 dengan betul.
   return new Response('﻿' + toCsv([header, ...rows]), {
     headers: {
       'content-type': 'text/csv; charset=utf-8',
-      'content-disposition': `attachment; filename="senarai-tiang-${day}.csv"`,
+      'content-disposition': `attachment; filename="senarai-${lamp ? 'lampu-jalan' : 'tiang'}-${day}.csv"`,
       'cache-control': 'no-store',
     },
   });
@@ -145,8 +179,19 @@ const ImportRow = z.object({
   lng: z.number().min(-180).max(180),
   rondaan_at: z.string().max(40).nullish(),
   defects: z.array(z.enum(DEFECT_CATEGORIES)).max(DEFECT_CATEGORIES.length).default([]),
+  // lampu jalan
+  host_no: text(40),
+  feeder: text(60),
+  lamp_type: text(40),
+  lamp_watt: z.number().int().min(1).max(5000).nullish(),
+  owner: text(40),
+  account_no: text(40),
+  arm_type: text(40),
+  arm_length_m: z.number().min(0).max(20).nullish(),
+  control_type: text(40),
 });
 const ImportBody = z.object({
+  kind: z.enum(ASSET_KINDS).default('tiang'),
   zone_id: z.number().int().positive().optional(),
   dry_run: z.boolean().default(true),
   rows: z.array(z.unknown()).min(1).max(100),
@@ -160,6 +205,9 @@ data.post('/import', requirePerm('data.import'), async (c) => {
   const parsed = ImportBody.safeParse(await readJson(c));
   if (!parsed.success) throw bad('Data import tidak sah (maksimum 100 baris setiap permintaan)');
   const body = parsed.data;
+  const kind = body.kind;
+  const lamp = kind === 'lampu';
+  const noun = ASSET_NOUN[kind];
   // Zon ditentukan pelayan: admin sentiasa zon sendiri, tak kira apa yang klien hantar.
   const zoneId = u.role === 'super_admin' ? body.zone_id : u.zone_id;
   if (!zoneId) throw bad('Sila pilih zon');
@@ -182,9 +230,14 @@ data.post('/import', requirePerm('data.import'), async (c) => {
       results.push({ row: i, action: 'ralat', message: `Medan ${p.error.issues[0].path.join('.') || 'data'} tidak sah` });
       return;
     }
+    const wrong = p.data.defects.find((cat) => !DEFECT_CATEGORY_INFO[cat].kinds.includes(kind));
+    if (wrong) {
+      results.push({ row: i, action: 'ralat', message: `Defect "${DEFECT_CATEGORY_INFO[wrong].label}" tidak sah untuk ${noun}` });
+      return;
+    }
     const key = `${p.data.kod.toLowerCase()}|${p.data.no_rondaan.toLowerCase()}`;
     if (seen.has(key)) {
-      results.push({ row: i, action: 'ralat', message: 'Baris berganda dalam fail (kod pencawang + no tiang sama)' });
+      results.push({ row: i, action: 'ralat', message: `Baris berganda dalam fail (kod pencawang + no ${noun} sama)` });
       return;
     }
     seen.add(key);
@@ -199,13 +252,22 @@ data.post('/import', requirePerm('data.import'), async (c) => {
     if (r.team && !teamByName.has(r.team.toLowerCase())) newTeams.set(r.team.toLowerCase(), r.team.toUpperCase());
   }
 
-  // Tiang sedia ada untuk pencawang yang terlibat (kunci upsert: pencawang + no tiang rondaan).
-  const existing = new Map<string, number>();
+  // Aset sedia ada untuk pencawang yang terlibat (kunci upsert: pencawang + no). Tiang dan lampu berkongsi
+  // nombor dalam satu pencawang, jadi no yang sudah dipakai oleh jenis lain ditolak.
+  const existing = new Map<string, { id: number; kind: AssetKind }>();
   const subIds = [...new Set(valid.map(({ r }) => subByCode.get(r.kod.toLowerCase())).filter((x): x is number => !!x))];
   for (const sid of subIds) {
-    const rows = await db.prepare('SELECT id, no_tiang_rondaan FROM poles WHERE substation_id = ? AND deleted_at IS NULL').bind(sid).all<{ id: number; no_tiang_rondaan: string }>();
-    for (const row of rows.results) existing.set(`${sid}|${row.no_tiang_rondaan.toLowerCase()}`, row.id);
+    const rows = await db
+      .prepare('SELECT id, no_tiang_rondaan, asset_kind FROM poles WHERE substation_id = ? AND deleted_at IS NULL')
+      .bind(sid)
+      .all<{ id: number; no_tiang_rondaan: string; asset_kind: AssetKind }>();
+    for (const row of rows.results) existing.set(`${sid}|${row.no_tiang_rondaan.toLowerCase()}`, { id: row.id, kind: row.asset_kind });
   }
+  const hostOf = (sid: number | undefined, no: string | null | undefined): number | null | 'tiada' => {
+    if (!no) return null;
+    const h = sid ? existing.get(`${sid}|${no.toLowerCase()}`) : undefined;
+    return h && h.kind === 'tiang' ? h.id : 'tiada';
+  };
 
   const t = now();
   if (!body.dry_run) {
@@ -225,11 +287,23 @@ data.post('/import', requirePerm('data.import'), async (c) => {
   const stmts: D1PreparedStatement[] = [];
   let inserted = 0;
   let updated = 0;
+  const lampVals = (r: z.infer<typeof ImportRow>) =>
+    lamp ? [r.lamp_type ?? null, r.lamp_watt ?? null, r.owner ?? null, r.account_no ?? null, r.arm_type ?? null, r.arm_length_m ?? null, r.feeder ?? null, r.control_type ?? null] : Array(8).fill(null);
   for (const { i, r } of valid) {
     const sid = subByCode.get(r.kod.toLowerCase());
-    const poleId = sid ? existing.get(`${sid}|${r.no_rondaan.toLowerCase()}`) : undefined;
+    const found = sid ? existing.get(`${sid}|${r.no_rondaan.toLowerCase()}`) : undefined;
     const teamId = r.team ? teamByName.get(r.team.toLowerCase()) ?? null : null;
-    if (poleId) {
+    if (found && found.kind !== kind) {
+      results.push({ row: i, action: 'ralat', message: `No ${r.no_rondaan} sudah digunakan oleh ${ASSET_NOUN[found.kind]} dalam pencawang ini` });
+      continue;
+    }
+    const host = lamp ? hostOf(sid, r.host_no) : null;
+    if (host === 'tiada') {
+      results.push({ row: i, action: 'ralat', message: `Tiang hos "${r.host_no}" tidak dijumpai dalam pencawang ini` });
+      continue;
+    }
+    if (found) {
+      const poleId = found.id;
       updated++;
       results.push({ row: i, action: 'kemas kini' });
       if (body.dry_run) continue;
@@ -239,9 +313,13 @@ data.post('/import', requirePerm('data.import'), async (c) => {
           .prepare(
             `UPDATE poles SET no_tiang_lama = COALESCE(?, no_tiang_lama), street = COALESCE(?, street), pole_type = COALESCE(?, pole_type),
                material = COALESCE(?, material), height_m = COALESCE(?, height_m), install_year = COALESCE(?, install_year),
-               team_id = COALESCE(?, team_id), lat = ?, lng = ?, updated_at = ? WHERE id = ?`,
+               team_id = COALESCE(?, team_id), lat = ?, lng = ?,
+               lamp_type = COALESCE(?, lamp_type), lamp_watt = COALESCE(?, lamp_watt), owner = COALESCE(?, owner), account_no = COALESCE(?, account_no),
+               arm_type = COALESCE(?, arm_type), arm_length_m = COALESCE(?, arm_length_m), feeder = COALESCE(?, feeder), control_type = COALESCE(?, control_type),
+               host_pole_id = COALESCE(?, host_pole_id), updated_at = ? WHERE id = ?`,
           )
-          .bind(r.no_lama ?? null, r.street ?? null, r.pole_type ?? null, r.material ?? null, r.height_m ?? null, r.install_year ?? null, teamId, r.lat, r.lng, t, poleId),
+          .bind(r.no_lama ?? null, r.street ?? null, r.pole_type ?? null, r.material ?? null, r.height_m ?? null, r.install_year ?? null, teamId, r.lat, r.lng,
+            ...lampVals(r), host, t, poleId),
       );
       continue;
     }
@@ -255,11 +333,12 @@ data.post('/import', requirePerm('data.import'), async (c) => {
       db
         .prepare(
           `INSERT INTO poles (tag_code, zone_id, substation_id, team_id, no_tiang_rondaan, no_tiang_lama, street, pole_type, material,
-             height_m, install_year, lat, lng, last_rondaan_at, created_by, created_by_name, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             height_m, install_year, lat, lng, last_rondaan_at, created_by, created_by_name, created_at, updated_at,
+             asset_kind, lamp_type, lamp_watt, owner, account_no, arm_type, arm_length_m, feeder, control_type, host_pole_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .bind(tag, zoneId, sid, teamId, r.no_rondaan, r.no_lama ?? null, r.street ?? null, r.pole_type ?? null, r.material ?? null,
-          r.height_m ?? null, r.install_year ?? null, r.lat, r.lng, rondaanAt, u.id, u.name, t, t),
+          r.height_m ?? null, r.install_year ?? null, r.lat, r.lng, rondaanAt, u.id, u.name, t, t, kind, ...lampVals(r), host),
       db.prepare(`INSERT INTO stage_events (pole_id, zone_id, stage, actor_id, actor_name, note, at) VALUES (${poleRef}, ?, 'DAFTAR', ?, ?, 'Diimport', ?)`).bind(tag, zoneId, u.id, u.name, t),
     );
     if (rondaanAt) {
@@ -274,7 +353,7 @@ data.post('/import', requirePerm('data.import'), async (c) => {
             `INSERT INTO defects (ref, pole_id, zone_id, category, task_type, status, assigned_team_id, reported_by, reported_by_name, reported_at)
              VALUES (?, ${poleRef}, ?, ?, ?, 'belum', ?, ?, ?, ?)`,
           )
-          .bind(ref, tag, zoneId, cat, info.task, teamId, u.id, u.name, rondaanAt ?? t),
+          .bind(ref, tag, zoneId, cat, defectTask(cat, kind), teamId, u.id, u.name, rondaanAt ?? t),
         db
           .prepare(
             `INSERT INTO stage_events (pole_id, zone_id, defect_id, stage, actor_id, actor_name, note, at)
@@ -287,7 +366,7 @@ data.post('/import', requirePerm('data.import'), async (c) => {
   }
 
   if (!body.dry_run) {
-    stmts.push(bumpRev(db, zoneId), auditStmt(db, u, 'data.import', 'pole', null, { inserted, updated, errors: results.filter((r) => r.action === 'ralat').length }));
+    stmts.push(bumpRev(db, zoneId), auditStmt(db, u, 'data.import', 'pole', null, { kind, inserted, updated, errors: results.filter((r) => r.action === 'ralat').length }));
     for (let k = 0; k < stmts.length; k += 80) await db.batch(stmts.slice(k, k + 80));
   }
   results.sort((a, b) => a.row - b.row);
