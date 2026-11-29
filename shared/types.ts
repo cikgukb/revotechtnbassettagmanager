@@ -1,4 +1,5 @@
 // Jenis & pemalar yang dikongsi antara Worker (API) dan SPA.
+import type { PurchaseFileKind, PurchaseStatus } from './purchases';
 
 export const ROLES = ['super_admin', 'admin', 'operator', 'viewer'] as const;
 export type Role = (typeof ROLES)[number];
@@ -105,7 +106,11 @@ export type Severity = (typeof SEVERITIES)[number];
 export const SEVERITY_LABEL: Record<Severity, string> = { rendah: 'Rendah', sederhana: 'Sederhana', tinggi: 'Tinggi' };
 
 // Peristiwa dalam log kitar hayat.
-export const STAGES = ['DAFTAR', 'RONDAAN', 'DEFECT', 'AGIH', 'SEDANG', 'SELESAI', 'DISAHKAN', 'DITOLAK', 'KEMASKINI', 'BAHAN_MOHON', 'BAHAN_LULUS', 'BAHAN_TOLAK'] as const;
+export const STAGES = [
+  'DAFTAR', 'RONDAAN', 'DEFECT', 'AGIH', 'SEDANG', 'SELESAI', 'DISAHKAN', 'DITOLAK', 'KEMASKINI',
+  'BAHAN_MOHON', 'BAHAN_LULUS', 'BAHAN_TOLAK',
+  'PART_MOHON', 'PART_LULUS', 'PART_DITOLAK', 'PART_DIBELI', 'PART_DITERIMA', 'PART_BATAL',
+] as const;
 export type Stage = (typeof STAGES)[number];
 export const STAGE_LABEL: Record<Stage, string> = {
   DAFTAR: 'Aset didaftar & ditag',
@@ -120,6 +125,12 @@ export const STAGE_LABEL: Record<Stage, string> = {
   BAHAN_MOHON: 'Bahan dimohon',
   BAHAN_LULUS: 'Bahan diluluskan & dikeluarkan',
   BAHAN_TOLAK: 'Permohonan bahan ditolak',
+  PART_MOHON: 'Part dimohon',
+  PART_LULUS: 'Pembelian part diluluskan',
+  PART_DITOLAK: 'Pembelian part ditolak',
+  PART_DIBELI: 'Part dibeli',
+  PART_DITERIMA: 'Part diterima',
+  PART_BATAL: 'Permohonan part dibatalkan',
 };
 
 // Enam langkah utama pada "stepper" profil tiang.
@@ -166,6 +177,11 @@ export const PERMS = {
   'stock.request': ['super_admin', 'admin', 'operator'],
   'stock.approve': ['super_admin', 'admin'],
   'product.manage': ['super_admin', 'admin'],
+  'part.manage': ['super_admin', 'admin'],
+  'purchase.request': ['super_admin', 'admin', 'operator'],
+  'purchase.approve': ['super_admin', 'admin'],
+  'purchase.buy': ['super_admin', 'admin'],
+  'purchase.receive': ['super_admin', 'admin', 'operator'],
 } as const satisfies Record<string, readonly Role[]>;
 export type Perm = keyof typeof PERMS;
 export const can = (role: Role | undefined | null, perm: Perm): boolean =>
@@ -224,6 +240,8 @@ export interface DefectRow {
   reported_by_name: string | null; reported_at: string;
   started_at: string | null; completed_by: number | null; completed_by_name: string | null; completed_at: string | null;
   verified_by_name: string | null; verified_at: string | null;
+  /** Bilangan permohonan part yang belum selesai (mohon / lulus / dibeli). */
+  pending_parts: number;
   // medan gabungan untuk papan tugasan
   no_tiang_rondaan?: string; street?: string | null; substation_name?: string; pole_team_id?: number | null; asset_kind?: AssetKind;
 }
@@ -248,6 +266,7 @@ export interface PoleProfile {
   lamps: AttachedLamp[];
   /** Permohonan bahan / alat ganti untuk defect aset ini. */
   materials: MaterialRequestRow[];
+  purchases: PurchaseRow[];
 }
 
 // ---- Alat ganti & stok ----
@@ -277,6 +296,43 @@ export interface MaterialRequestRow {
 export interface StockMoveRow {
   id: number; product_id: number; delta: number; kind: MoveKind; request_id: number | null; unit_price: number | null;
   ref: string | null; note: string | null; actor_name: string | null; at: string; sku: string; product_name: string; unit: string;
+}
+
+// ---- Pembelian part ----
+export interface PartRow {
+  id: number; zone_id: number; code: string; name: string; unit: string; unit_price_sen: number;
+  active: number; created_at: string; updated_at: string;
+}
+
+export interface PurchaseItem {
+  id: number; purchase_id: number; part_id: number | null; part_code: string; part_name: string; unit: string;
+  qty: number; unit_price_sen: number; line_total_sen: number;
+}
+
+export interface PurchaseFile {
+  id: number; purchase_id: number; kind: PurchaseFileKind; content_type: string; size: number;
+  filename: string | null; uploaded_by_name: string | null; created_at: string;
+}
+
+export interface PurchaseRow {
+  id: number; defect_id: number; pole_id: number; zone_id: number; status: PurchaseStatus; note: string | null; total_sen: number;
+  requested_by: number | null; requested_by_name: string | null; requested_at: string;
+  decided_by_name: string | null; decided_at: string | null; decision_note: string | null;
+  supplier: string | null; po_no: string | null; po_date: string | null; purchased_by_name: string | null; purchased_at: string | null;
+  received_by_name: string | null; received_at: string | null; received_note: string | null;
+  cancelled_by_name: string | null; cancelled_at: string | null; cancel_note: string | null;
+  // medan gabungan
+  no_tiang_rondaan: string; substation_name: string; zone_name: string; category: DefectCategory;
+  defect_status: DefectStatus; assigned_team_id: number | null; team_name: string | null;
+  items: PurchaseItem[]; files?: PurchaseFile[];
+}
+
+export interface PurchaseStats {
+  by_status: { status: PurchaseStatus; n: number; total_sen: number }[];
+  monthly: { month: string; total_sen: number; n: number }[];
+  categories: { category: DefectCategory; total_sen: number; n: number }[];
+  substations: { id: number; name: string; code: string; total_sen: number; n: number }[];
+  top_parts: { part_code: string; part_name: string; unit: string; qty: number; total_sen: number }[];
 }
 
 export interface UserRow {

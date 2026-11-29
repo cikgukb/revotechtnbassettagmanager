@@ -3,6 +3,8 @@ import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import { hashPassword, newTagCode, passwordProblem, verifyPassword } from '../../shared/password';
 import { SAMPLE_GROUPS, SAMPLE_PRODUCTS, sampleLamps, samplePoles } from '../../shared/sample';
 import { csvCell, defectHeadersFor, mapSavrRow, parseSavrDate, toCsv } from '../../shared/savr';
+import { feederOf, feeders, joinList, layoutSchematic, niceScale, numberingExample, poleKind, segHitsBox } from '../../shared/schematic';
+import { canRequestPart, fmtRM, lineTotal, nextPurchaseStatus, parseRM, purchaseNo, purchasePerms } from '../../shared/purchases';
 import { nextDefectStatus, poleStatusFrom, poleStep } from '../../shared/stages';
 import { DEFECT_CATEGORIES, PERMS, can, categoriesFor, defectTask } from '../../shared/types';
 import { ngon, rect, ribbon } from '../../src/map/geometry';
@@ -235,5 +237,103 @@ describe('peta', () => {
       expect(ring[0]).toEqual(ring[ring.length - 1]);
       expect(ring.length).toBeGreaterThanOrEqual(5);
     }
+  });
+});
+
+describe('lakaran PE', () => {
+  const sub = { id: 1, name: 'PE KG BAHAGIA', code: 'IPH00207', functional_location: null, lat: 4.815381, lng: 101.085224 };
+  const pole = (id: number, no: string, prev: number | null, dLat: number, dLng: number, height: number | null = 10, type: string | null = 'LV') =>
+    ({ id, no, prev, lat: sub.lat + dLat, lng: sub.lng + dLng, type, height, status: 'ok' as const, open: id === 3 ? 1 : 0 });
+  const poles = [
+    pole(1, 'CDE 1', null, 0.0003, -0.0003),
+    pole(2, 'CDE 2', 1, 0.0008, -0.0008, 9),
+    pole(3, 'A 1', null, 0.0004, 0.0001, 7.5),
+    pole(4, 'A 2', 3, 0.0012, 0.0006, null, 'Servis'),
+    pole(5, 'CE 22', 99, 0.01, -0.01, null, null),
+  ];
+  const box = { x: 0, y: 0, w: 1000, h: 600 };
+
+  it('feeder, senarai dan contoh penomboran', () => {
+    expect(feederOf('CE 22')).toBe('CE');
+    expect(feederOf('a 9/1')).toBe('A');
+    expect(feederOf('12')).toBeNull();
+    expect(feeders(poles)).toEqual(['A', 'CDE', 'CE']);
+    expect(joinList(['A', 'B', 'C', 'CDE'])).toBe('A, B, C & CDE');
+    expect(joinList([])).toBe('-');
+    expect(numberingExample(poles)).toEqual({ feeder: 'CDE', no: '1' });
+  });
+  it('jenis tiang ikut tinggi', () => {
+    expect(poleKind({ type: 'LV', height: 10 })).toBe('p10');
+    expect(poleKind({ type: 'LV', height: 9 })).toBe('p9');
+    expect(poleKind({ type: 'LV', height: 7.5 })).toBe('p75');
+    expect(poleKind({ type: 'Servis', height: null })).toBe('p75');
+    expect(poleKind({ type: null, height: null })).toBe('lain');
+  });
+  it('susun atur: semua tiang dalam kotak, utara ke atas, sambung ke tiang sebelum dan PE', () => {
+    const l = layoutSchematic({ substation: sub, poles }, box);
+    expect(l.nodes).toHaveLength(5);
+    for (const n of l.nodes) {
+      expect(n.x).toBeGreaterThanOrEqual(0);
+      expect(n.x).toBeLessThanOrEqual(1000);
+      expect(n.y).toBeGreaterThanOrEqual(0);
+      expect(n.y).toBeLessThanOrEqual(600);
+    }
+    const y = (id: number) => l.nodes.find((n) => n.id === id)!.y;
+    expect(y(5)).toBeLessThan(y(1)); // lebih utara = lebih atas
+    // 2 sambungan tiang sebelum (prev 99 tiada) + 2 tiang akar dekat PE
+    expect(l.edges).toHaveLength(4);
+    expect(l.edges.filter((e) => e.service)).toHaveLength(1);
+    expect(l.pe).not.toBeNull();
+  });
+  it('tiada tiang: susun atur kosong', () => {
+    expect(layoutSchematic({ substation: { ...sub, lat: null, lng: null }, poles: [] }, box).nodes).toEqual([]);
+  });
+  it('segmen memotong kotak dan skala bulat', () => {
+    expect(segHitsBox({ x1: 0, y1: 0, x2: 10, y2: 10, service: false }, { x: 4, y: 4, w: 2, h: 2 })).toBe(true);
+    expect(segHitsBox({ x1: 0, y1: 0, x2: 10, y2: 0, service: false }, { x: 4, y: 4, w: 2, h: 2 })).toBe(false);
+    expect(niceScale(1, 220).meters).toBe(200);
+    expect(niceScale(0.5, 220).meters).toBe(100);
+  });
+});
+
+describe('pembelian part', () => {
+  const u = (role: 'super_admin' | 'admin' | 'operator' | 'viewer', id = 1, team_id: number | null = null) =>
+    ({ id, username: 'x', name: 'X', role, zone_id: role === 'super_admin' ? null : 1, team_id, must_change_password: false });
+  const p = { zone_id: 1, assigned_team_id: 5, requested_by: 9, status: 'mohon' as const };
+
+  it('hanya peralihan sah dibenarkan', () => {
+    expect(nextPurchaseStatus('mohon', 'approve')).toBe('lulus');
+    expect(nextPurchaseStatus('mohon', 'reject')).toBe('ditolak');
+    expect(nextPurchaseStatus('lulus', 'buy')).toBe('dibeli');
+    expect(nextPurchaseStatus('dibeli', 'receive')).toBe('diterima');
+    expect(nextPurchaseStatus('lulus', 'cancel')).toBe('batal');
+    expect(nextPurchaseStatus('mohon', 'buy')).toBeNull();
+    expect(nextPurchaseStatus('dibeli', 'cancel')).toBeNull();
+    expect(nextPurchaseStatus('diterima', 'receive')).toBeNull();
+    expect(nextPurchaseStatus('ditolak', 'approve')).toBeNull();
+  });
+  it('wang dalam sen: huraian dan format', () => {
+    expect(parseRM('12.5')).toBe(1250);
+    expect(parseRM('RM 1,234.05')).toBe(123405);
+    expect(parseRM('0')).toBe(0);
+    for (const bad of ['', '-1', '1.234', 'abc', '1e5']) expect(parseRM(bad)).toBeNull();
+    expect(lineTotal(3, 2850)).toBe(8550);
+    expect(fmtRM(123405)).toMatch(/^RM 1.234,05$|^RM 1,234\.05$/);
+    expect(purchaseNo(42)).toBe('PB-00042');
+  });
+  it('kebenaran: pengasingan tugas, team dan zon', () => {
+    expect(purchasePerms(u('admin', 2), p).approve).toBe(true);
+    expect(purchasePerms(u('admin', 9), p).approve).toBe(false); // pemohon sendiri
+    expect(purchasePerms(u('super_admin', 9), p).approve).toBe(true);
+    expect(purchasePerms(u('operator', 3, 5), p).approve).toBe(false);
+    expect(purchasePerms(u('operator', 3, 5), p).receive).toBe(true);
+    expect(purchasePerms(u('operator', 3, 6), p).receive).toBe(false); // team lain
+    expect(purchasePerms(u('operator', 9, 5), p).cancel).toBe(true);
+    expect(purchasePerms(u('operator', 9, 5), { ...p, status: 'lulus' }).cancel).toBe(false);
+    expect(purchasePerms(u('viewer', 4), p)).toEqual({ approve: false, buy: false, receive: false, cancel: false, upload: false });
+    expect(purchasePerms({ ...u('admin', 2), zone_id: 2 }, p).buy).toBe(false); // zon lain
+    expect(canRequestPart(u('operator', 3, 5), { zone_id: 1, assigned_team_id: 5, status: 'sedang' })).toBe(true);
+    expect(canRequestPart(u('operator', 3, 5), { zone_id: 1, assigned_team_id: 5, status: 'selesai' })).toBe(false);
+    expect(canRequestPart(u('viewer', 4), { zone_id: 1, assigned_team_id: 5, status: 'belum' })).toBe(false);
   });
 });

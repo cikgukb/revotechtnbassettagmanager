@@ -1,16 +1,18 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { newTagCode, randomToken } from '../../shared/password';
+import type { SchematicData, SchematicPole, SchematicSubstation } from '../../shared/schematic';
 import { recomputePoleSql } from '../../shared/stages';
 import {
   ASSET_KINDS, ASSET_NOUN, type AssetKind, type AttachedLamp, DEFECT_CATEGORIES, DEFECT_CATEGORY_INFO, LAMP_OUT_CATEGORIES, POLE_STATUS,
-  SEVERITIES, type DefectRow, type GeoRow, type PhotoRow, type PoleProfile, type PoleRow, type StageEvent, defectTask,
+  SEVERITIES, type DefectRow, type GeoRow, type PhotoRow, type PoleProfile, type PoleRow, type PurchaseRow, type StageEvent, defectTask,
 } from '../../shared/types';
 import { requestsForPole } from './stock';
 import {
   type AppEnv, HttpError, auditStmt, bad, bumpRev, canWritePole, eventStmt, forbidden, inZone, intParam, notFound, now,
   readJson, requirePerm, zoneScope,
 } from '../lib';
+import { PURCHASE_SELECT, withItems } from './purchases';
 
 const poles = new Hono<AppEnv>();
 
@@ -35,7 +37,8 @@ export const lampLitSql = (alias: string) =>
 export const DEFECT_SELECT = `
 SELECT d.id, d.pole_id, d.zone_id, d.category, d.task_type, d.severity, d.description, d.status,
        d.assigned_team_id, t.name AS team_name, d.reported_by_name, d.reported_at, d.started_at,
-       d.completed_by, d.completed_by_name, d.completed_at, d.verified_by_name, d.verified_at
+       d.completed_by, d.completed_by_name, d.completed_at, d.verified_by_name, d.verified_at,
+       (SELECT COUNT(*) FROM purchases pu WHERE pu.defect_id = d.id AND pu.status IN ('mohon', 'lulus', 'dibeli')) AS pending_parts
 FROM defects d LEFT JOIN teams t ON t.id = d.assigned_team_id`;
 
 /** Muat tiang dalam skop pengguna; di luar skop dilayan seperti tidak wujud (404). */
@@ -66,6 +69,28 @@ poles.get('/geo', async (c) => {
   const idx = Object.fromEntries(POLE_STATUS.map((s, i) => [s, i]));
   const out: GeoRow[] = rows.map((r) => [r[0], r[1], r[2], idx[r[3]] ?? 0, r[4], r[5], r[6], r[7], r[8] === 'lampu' ? 1 : 0, r[9], r[10]]);
   return c.json({ rev: rev?.rev ?? 0, poles: out });
+});
+
+// ---- Lakaran rangkaian satu pencawang (semua tiang, medan yang perlu untuk lukisan sahaja) ----
+poles.get('/schematic', async (c) => {
+  const u = c.get('user');
+  const id = intParam(c.req.query('substation_id'), 'substation_id');
+  const db = c.env.DB;
+  const sub = await db
+    .prepare('SELECT id, zone_id, name, code, functional_location, lat, lng FROM substations WHERE id = ?')
+    .bind(id)
+    .first<SchematicSubstation & { zone_id: number }>();
+  if (!sub || !inZone(u, sub.zone_id)) throw notFound('Pencawang tidak dijumpai');
+  const rows = await db
+    .prepare(
+      `SELECT id, no_tiang_rondaan AS no, prev_pole_id AS prev, lat, lng, pole_type AS type, height_m AS height, status, open_defects AS open
+       FROM poles WHERE substation_id = ? AND deleted_at IS NULL AND asset_kind = 'tiang' ORDER BY id`,
+    )
+    .bind(id)
+    .all<SchematicPole>();
+  const { zone_id: _z, ...substation } = sub;
+  const out: SchematicData = { substation, poles: rows.results };
+  return c.json(out);
 });
 
 // ---- Senarai (jadual) ----
@@ -125,12 +150,13 @@ poles.get('/:id', async (c) => {
   const id = intParam(c.req.param('id'));
   await loadPole(c.env.DB, u, id);
   const db = c.env.DB;
-  const [pole, defects, events, photos, lamps] = await db.batch([
+  const [pole, defects, events, photos, lamps, purchases] = await db.batch([
     db.prepare(`${POLE_SELECT} WHERE p.id = ?`).bind(id),
     db.prepare(`${DEFECT_SELECT} WHERE d.pole_id = ? ORDER BY d.reported_at DESC, d.id DESC`).bind(id),
     db.prepare('SELECT id, pole_id, defect_id, stage, actor_name, note, at FROM stage_events WHERE pole_id = ? ORDER BY at DESC, id DESC LIMIT 200').bind(id),
     db.prepare('SELECT id, pole_id, defect_id, stage_event_id, kind, uploaded_by_name, created_at FROM photos WHERE pole_id = ? ORDER BY id DESC').bind(id),
     db.prepare("SELECT id, no_tiang_rondaan, status, lamp_type, lamp_watt FROM poles WHERE host_pole_id = ? AND asset_kind = 'lampu' AND deleted_at IS NULL ORDER BY no_tiang_rondaan").bind(id),
+    db.prepare(`${PURCHASE_SELECT} WHERE pu.pole_id = ? ORDER BY pu.id DESC LIMIT 100`).bind(id),
   ]);
   const profile: PoleProfile = {
     pole: pole.results[0] as PoleRow,
@@ -139,6 +165,7 @@ poles.get('/:id', async (c) => {
     photos: photos.results as PhotoRow[],
     lamps: lamps.results as AttachedLamp[],
     materials: await requestsForPole(db, id),
+    purchases: await withItems(db, purchases.results as Omit<PurchaseRow, 'items'>[]),
   };
   return c.json(profile);
 });

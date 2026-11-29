@@ -10,10 +10,12 @@ const MapPage = lazy(() => import('./pages/MapPage'));
 const DashboardPage = lazy(() => import('./pages/Dashboard'));
 const PolesPage = lazy(() => import('./pages/Poles'));
 const TasksPage = lazy(() => import('./pages/Tasks'));
+const PurchasesPage = lazy(() => import('./pages/Purchases'));
 const UsersPage = lazy(() => import('./pages/Users'));
 const AuditPage = lazy(() => import('./pages/Audit'));
 const StockPage = lazy(() => import('./pages/Stock'));
 const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const SchematicPage = lazy(() => import('./pages/Schematic'));
 
 export default function App() {
   return (
@@ -47,6 +49,8 @@ function Shell() {
     { to: '/tiang', label: 'Senarai Tiang', icon: 'list', show: true },
     { to: '/tugasan', label: 'Tugasan', icon: 'tasks', show: true },
     { to: '/stok', label: 'Alat Ganti', icon: 'tool', show: true },
+    { to: '/lakaran', label: 'Lakaran PE', icon: 'map', show: true },
+    { to: '/pembelian', label: 'Pembelian Part', icon: 'cart', show: true },
     { to: '/pengguna', label: 'Pengguna & Tetapan', icon: 'users', show: can(role, 'user.manage') },
     { to: '/audit', label: 'Audit Log', icon: 'shield', show: can(role, 'audit.view') },
   ].filter((n) => n.show) as NavItem[];
@@ -61,6 +65,8 @@ function Shell() {
   else if ((m = matchPath('/t/:code', path))) page = <ProfilePage tag={m.code} />;
   else if (path === '/tugasan') page = <TasksPage />;
   else if (path === '/stok') page = <StockPage />;
+  else if (path === '/lakaran') page = <SchematicPage />;
+  else if (path === '/pembelian') page = <PurchasesPage />;
   else if (path === '/pengguna' && can(role, 'user.manage')) page = <UsersPage />;
   else if (path === '/audit' && can(role, 'audit.view')) page = <AuditPage />;
   else if (path === '/akaun') page = <PasswordPage />;
@@ -86,7 +92,7 @@ function Shell() {
       {/* Sidebar desktop */}
       <aside className="no-print hidden w-60 shrink-0 flex-col bg-navy-950 md:flex">
         <div className="flex items-center gap-2.5 px-4 py-4">
-          <Logo size={34} />
+          <Logo size={38} plate />
           <div className="leading-tight">
             <div className="text-sm font-bold text-white">Revotech</div>
             <div className="text-[11px] text-slate-400">Asset Tag Manager</div>
@@ -107,7 +113,7 @@ function Shell() {
         {/* Bar atas mudah alih */}
         <header className="no-print flex items-center justify-between bg-navy-950 px-3 py-2 md:hidden">
           <div className="flex items-center gap-2">
-            <Logo size={28} />
+            <Logo size={26} plate />
             <span className="text-sm font-bold text-white">Revotech ATM</span>
           </div>
           <button type="button" aria-label="Menu" onClick={() => setMenu(true)} className="rounded-lg p-2 text-white hover:bg-white/10">

@@ -7,6 +7,7 @@ import defects from './routes/defects';
 import photos from './routes/photos';
 import poles from './routes/poles';
 import stock from './routes/stock';
+import purchases, { parts } from './routes/purchases';
 
 const app = new Hono<AppEnv>();
 
@@ -36,6 +37,8 @@ app.use('/api/*', requireAuth);
 app.route('/api/poles', poles);
 app.route('/api/defects', defects);
 app.route('/api/photos', photos);
+app.route('/api/parts', parts);
+app.route('/api/purchases', purchases);
 app.route('/api/admin', admin);
 app.route('/api/stock', stock);
 app.route('/api', data);

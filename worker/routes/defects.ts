@@ -13,6 +13,7 @@ const BOARD_SELECT = `
 SELECT d.id, d.pole_id, d.zone_id, d.category, d.task_type, d.severity, d.description, d.status,
        d.assigned_team_id, t.name AS team_name, d.reported_by_name, d.reported_at, d.started_at,
        d.completed_by, d.completed_by_name, d.completed_at, d.verified_by_name, d.verified_at,
+       (SELECT COUNT(*) FROM purchases pu WHERE pu.defect_id = d.id AND pu.status IN ('mohon', 'lulus', 'dibeli')) AS pending_parts,
        p.no_tiang_rondaan, p.street, p.team_id AS pole_team_id, p.asset_kind, s.name AS substation_name
 FROM defects d
 JOIN poles p ON p.id = d.pole_id
@@ -117,6 +118,14 @@ async function transition(c: any, action: DefectAction, note: string | null) {
 
   if (action === 'start' || action === 'complete') {
     if (!canWorkDefect(u, d)) throw forbidden('Tugasan ini bukan untuk team anda');
+  }
+  if (action === 'complete') {
+    // Kerja tidak boleh ditanda siap selagi part yang dimohon belum diterima atau dibatalkan.
+    const pending = await db
+      .prepare("SELECT COUNT(*) AS n FROM purchases WHERE defect_id = ? AND status IN ('mohon', 'lulus', 'dibeli')")
+      .bind(d.id)
+      .first<{ n: number }>();
+    if (pending?.n) throw new HttpError(409, 'parts_pending', 'Masih ada part yang belum diterima. Terima atau batalkan permohonan dahulu');
   } else if (u.role !== 'super_admin' && d.completed_by === u.id) {
     // Pengasingan tugas: orang yang siapkan kerja tak boleh sahkan kerja sendiri.
     throw forbidden('Anda tidak boleh sahkan kerja yang anda sendiri siapkan');
