@@ -240,6 +240,91 @@ test.describe('lampu jalan', () => {
   });
 });
 
+test.describe('alat ganti', () => {
+  test('mohon -> lulus (stok ditolak, kos dibekukan); pengasingan tugas, stok tak cukup dan zon dikuatkuasakan', async ({ playwright }) => {
+    const op = await apiAs(playwright, 'op.alpha');
+    const bravo = await apiAs(playwright, 'op.bravo');
+    const admin = await apiAs(playwright, 'admin.sa');
+    const admin2 = await apiAs(playwright, 'admin2.sa');
+    const viewer = await apiAs(playwright, 'viewer.sa');
+    const sku = `UJI-${Date.now().toString(36).toUpperCase()}`;
+
+    // Katalog: hanya admin boleh tambah; SKU berganda ditolak.
+    const product = { sku, name: 'Set stay wire ujian', unit: 'set', unit_price: 100, min_stock: 3, stock: 5, categories: ['TIANG_CONDONG'] };
+    expect((await op.post('/api/stock/products', { data: product })).status()).toBe(403);
+    const created = await admin.post('/api/stock/products', { data: product });
+    expect(created.status()).toBe(201);
+    const pid = (await created.json()).id;
+    expect((await admin.post('/api/stock/products', { data: product })).status()).toBe(409);
+
+    // Defect tiang condong pada tiang team ALPHA.
+    const sub = (await (await op.get('/api/meta')).json()).substations[0];
+    const pole = (await (await op.post('/api/poles', { data: { substation_id: sub.id, no_tiang_rondaan: uniq('STOK'), lat: 3.0321, lng: 101.5321 } })).json()).id;
+    const defect = (await (await op.post(`/api/poles/${pole}/rondaan`, { data: { defects: [{ category: 'TIANG_CONDONG' }] } })).json()).defect_ids[0];
+
+    const ask = (ctx: typeof op, qty: number, extra: object = {}) => ctx.post('/api/stock/requests', { data: { defect_id: defect, items: [{ product_id: pid, qty }], ...extra } });
+    expect((await ask(viewer, 1)).status()).toBe(403);
+    expect((await ask(bravo, 1)).status()).toBe(403); // bukan tugasan team BRAVO
+    const r1 = await ask(op, 3, { note: 'Ganti stay putus' });
+    expect(r1.status()).toBe(201);
+    const req1 = (await r1.json()).ids[0];
+    const req2 = (await (await ask(admin, 4)).json()).ids[0];
+
+    expect((await op.post(`/api/stock/requests/${req1}/approve`, { data: {} })).status()).toBe(403);
+    expect((await admin.post(`/api/stock/requests/${req2}/approve`, { data: {} })).status()).toBe(403); // permohonan sendiri
+    expect((await admin2.post(`/api/stock/requests/${req1}/approve`, { data: {} })).status()).toBe(200);
+    expect((await admin2.post(`/api/stock/requests/${req1}/approve`, { data: {} })).status()).toBe(409); // sudah lulus
+    const stockOf = async () => (await (await viewer.get(`/api/stock/products?q=${sku}`)).json()).rows[0];
+    expect(await stockOf()).toMatchObject({ stock: 2, reserved: 4 });
+
+    // Stok tidak cukup untuk 4 unit: ditolak, tiada perubahan. Selepas terima stok, boleh diluluskan.
+    expect((await admin2.post(`/api/stock/requests/${req2}/approve`, { data: {} })).status()).toBe(409);
+    expect((await admin.post(`/api/stock/products/${pid}/adjust`, { data: { delta: -10, note: 'kiraan' } })).status()).toBe(409);
+    expect((await admin.post(`/api/stock/products/${pid}/receive`, { data: { qty: 10, unit_price: 120, ref: 'PO-123' } })).status()).toBe(200);
+    expect((await admin2.post(`/api/stock/requests/${req2}/approve`, { data: {} })).status()).toBe(200);
+    expect(await stockOf()).toMatchObject({ stock: 8, reserved: 0, unit_price: 120 });
+
+    // Tolak perlu sebab; batal oleh pemohon.
+    const req3 = (await (await ask(op, 1)).json()).ids[0];
+    expect((await admin.post(`/api/stock/requests/${req3}/reject`, { data: {} })).status()).toBe(400);
+    expect((await admin.post(`/api/stock/requests/${req3}/reject`, { data: { note: 'Guna stok lama' } })).status()).toBe(200);
+    const req4 = (await (await ask(op, 1)).json()).ids[0];
+    expect((await op.post(`/api/stock/requests/${req4}/cancel`, { data: {} })).status()).toBe(200);
+
+    // Profil: harga dibekukan semasa lulus (100 untuk yang pertama, 120 selepas harga baharu), timeline direkod.
+    const profile = await (await viewer.get(`/api/poles/${pole}`)).json();
+    const byId = Object.fromEntries(profile.materials.map((m: { id: number }) => [m.id, m]));
+    expect(byId[req1]).toMatchObject({ status: 'lulus', qty: 3, unit_price: 100, requested_by_name: expect.any(String) });
+    expect(byId[req2]).toMatchObject({ status: 'lulus', qty: 4, unit_price: 120 });
+    expect(byId[req3]).toMatchObject({ status: 'ditolak', decision_note: 'Guna stok lama' });
+    expect(byId[req4]).toMatchObject({ status: 'batal' });
+    const stages = profile.events.map((e: { stage: string }) => e.stage);
+    expect(stages.filter((s: string) => s === 'BAHAN_LULUS')).toHaveLength(2);
+    expect(stages).toContain('BAHAN_TOLAK');
+
+    const moves = (await (await viewer.get(`/api/stock/moves?product_id=${pid}`)).json()).rows.map((m: { kind: string; delta: number }) => [m.kind, m.delta]);
+    expect(moves).toEqual([['keluar', -4], ['terima', 10], ['keluar', -3], ['terima', 5]]);
+    expect((await (await viewer.get('/api/stats')).json()).stock.cost_30d).toBeGreaterThanOrEqual(3 * 100 + 4 * 120);
+
+    // Defect yang sudah ditutup tidak boleh dimohon bahan.
+    await op.post(`/api/defects/${defect}/start`, { data: {} });
+    await op.post(`/api/defects/${defect}/complete`, { data: {} });
+    await admin.post(`/api/defects/${defect}/verify`, { data: {} });
+    expect((await ask(op, 1)).status()).toBe(409);
+
+    // Zon lain tidak nampak produk ini dan tidak boleh sentuhnya.
+    const superAdmin = await apiAs(playwright, 'superadmin');
+    const klu = (await (await superAdmin.get('/api/meta')).json()).zones.find((z: { name: string }) => z.name === 'KL UTARA');
+    const username = `admin.klu${Date.now().toString(36)}`;
+    await superAdmin.post('/api/admin/users', { data: { username, name: 'Admin KLU', role: 'admin', zone_id: klu.id, password: 'Sementara#12345' } });
+    const other = await apiAs(playwright, username, 'Sementara#12345');
+    await other.post('/api/auth/password', { data: { current: 'Sementara#12345', next: 'Baharu#1234567' } });
+    expect((await (await other.get(`/api/stock/products?q=${sku}`)).json()).rows).toHaveLength(0);
+    expect((await other.post(`/api/stock/products/${pid}/receive`, { data: { qty: 1 } })).status()).toBe(404);
+    expect((await other.post('/api/stock/requests', { data: { defect_id: defect, items: [{ product_id: pid, qty: 1 }] } })).status()).toBe(404);
+  });
+});
+
 test.describe('data', () => {
   test('import: semakan dahulu, kemudian import; ulang import tidak mengganda', async ({ playwright }) => {
     const admin = await apiAs(playwright, 'admin.sa');

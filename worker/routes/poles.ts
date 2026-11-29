@@ -6,6 +6,7 @@ import {
   ASSET_KINDS, ASSET_NOUN, type AssetKind, type AttachedLamp, DEFECT_CATEGORIES, DEFECT_CATEGORY_INFO, LAMP_OUT_CATEGORIES, POLE_STATUS,
   SEVERITIES, type DefectRow, type GeoRow, type PhotoRow, type PoleProfile, type PoleRow, type StageEvent, defectTask,
 } from '../../shared/types';
+import { requestsForPole } from './stock';
 import {
   type AppEnv, HttpError, auditStmt, bad, bumpRev, canWritePole, eventStmt, forbidden, inZone, intParam, notFound, now,
   readJson, requirePerm, zoneScope,
@@ -137,6 +138,7 @@ poles.get('/:id', async (c) => {
     events: events.results as StageEvent[],
     photos: photos.results as PhotoRow[],
     lamps: lamps.results as AttachedLamp[],
+    materials: await requestsForPole(db, id),
   };
   return c.json(profile);
 });

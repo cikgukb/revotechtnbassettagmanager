@@ -16,3 +16,9 @@ export function fmtAgo(iso: string | null | undefined): string {
 
 export const fmtNum = (n: number) => new Intl.NumberFormat('ms-MY').format(n);
 export const pct = (a: number, b: number) => (b > 0 ? Math.round((a / b) * 100) : 0);
+
+const rm = new Intl.NumberFormat('ms-MY', { style: 'currency', currency: 'MYR', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/** Format ringgit, cth. "RM 1,234.50". */
+export const fmtRM = (n: number | null | undefined) => (n === null || n === undefined ? '-' : rm.format(n));
+/** Kuantiti: buang perpuluhan sifar, maksimum 3 tempat. */
+export const fmtQty = (n: number) => new Intl.NumberFormat('ms-MY', { maximumFractionDigits: 3 }).format(n);

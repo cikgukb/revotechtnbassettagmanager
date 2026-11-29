@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { validateStyleMin } from '@maplibre/maplibre-gl-style-spec';
 import { hashPassword, newTagCode, passwordProblem, verifyPassword } from '../../shared/password';
-import { SAMPLE_GROUPS, sampleLamps, samplePoles } from '../../shared/sample';
+import { SAMPLE_GROUPS, SAMPLE_PRODUCTS, sampleLamps, samplePoles } from '../../shared/sample';
 import { csvCell, defectHeadersFor, mapSavrRow, parseSavrDate, toCsv } from '../../shared/savr';
 import { nextDefectStatus, poleStatusFrom, poleStep } from '../../shared/stages';
 import { DEFECT_CATEGORIES, PERMS, can, categoriesFor, defectTask } from '../../shared/types';
@@ -200,6 +200,28 @@ describe('lampu jalan', () => {
     });
     expect(total).toBeGreaterThan(300);
     expect(attached).toBeGreaterThan(total / 2);
+  });
+});
+
+describe('alat ganti', () => {
+  it('katalog contoh: SKU unik, nilai sah, dan setiap kategori defect ada produk dicadang', () => {
+    expect(new Set(SAMPLE_PRODUCTS.map((p) => p.sku)).size).toBe(SAMPLE_PRODUCTS.length);
+    for (const p of SAMPLE_PRODUCTS) {
+      expect(p.price).toBeGreaterThan(0);
+      expect(p.stock).toBeGreaterThanOrEqual(0);
+      expect(p.use).toBeGreaterThan(0);
+      expect(p.categories.length).toBeGreaterThan(0);
+    }
+    for (const c of DEFECT_CATEGORIES) expect(SAMPLE_PRODUCTS.some((p) => p.categories.includes(c)), c).toBe(true);
+    // Sekurang-kurangnya satu produk bermula di bawah paras minimum selepas penggunaan, untuk menunjukkan amaran stok rendah.
+    expect(SAMPLE_PRODUCTS.some((p) => p.stock - p.min <= 2)).toBe(true);
+  });
+  it('kebenaran: operator mohon, hanya admin lulus dan urus katalog, viewer lihat sahaja', () => {
+    expect(can('operator', 'stock.request')).toBe(true);
+    expect(can('operator', 'stock.approve')).toBe(false);
+    expect(can('operator', 'product.manage')).toBe(false);
+    expect(can('admin', 'stock.approve')).toBe(true);
+    expect(can('viewer', 'stock.request')).toBe(false);
   });
 });
 

@@ -285,3 +285,31 @@ export function sampleLamps(group: number, nowMs: number, poles: SamplePole[] = 
   });
   return out;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Katalog alat ganti contoh (harga anggaran, REKAAN). `use` = kuantiti biasa untuk satu kerja.
+// ---------------------------------------------------------------------------------------------
+export interface SampleProduct {
+  sku: string; name: string; unit: string; price: number; stock: number; min: number;
+  categories: DefectCategory[]; use: number; supplier: string;
+}
+export const SAMPLE_PRODUCTS: SampleProduct[] = [
+  { sku: 'LJ-LED90', name: 'Lantern LED 90W', unit: 'unit', price: 680, stock: 40, min: 10, categories: ['LAMPU_PADAM'], use: 1, supplier: 'Syarikat Lampu Jaya (contoh)' },
+  { sku: 'LJ-LED120', name: 'Lantern LED 120W', unit: 'unit', price: 820, stock: 12, min: 8, categories: ['LAMPU_PADAM'], use: 1, supplier: 'Syarikat Lampu Jaya (contoh)' },
+  { sku: 'LJ-SON150', name: 'Mentol SON 150W', unit: 'unit', price: 45, stock: 60, min: 20, categories: ['LAMPU_PADAM'], use: 1, supplier: 'Elektrik Maju (contoh)' },
+  { sku: 'LJ-DRV100', name: 'Driver LED 100W', unit: 'unit', price: 210, stock: 30, min: 10, categories: ['LAMPU_PADAM'], use: 1, supplier: 'Syarikat Lampu Jaya (contoh)' },
+  { sku: 'LJ-PC10', name: 'Photocell 10A', unit: 'unit', price: 38, stock: 80, min: 25, categories: ['LAMPU_SIANG', 'LAMPU_PADAM'], use: 1, supplier: 'Elektrik Maju (contoh)' },
+  { sku: 'LJ-TMR', name: 'Timer digital lampu jalan', unit: 'unit', price: 120, stock: 6, min: 5, categories: ['LAMPU_SIANG'], use: 1, supplier: 'Elektrik Maju (contoh)' },
+  { sku: 'LJ-KNP', name: 'Kanopi / kanta lantern', unit: 'unit', price: 95, stock: 20, min: 6, categories: ['LAMPU_LANTERN'], use: 1, supplier: 'Syarikat Lampu Jaya (contoh)' },
+  { sku: 'LJ-ARM15', name: 'Lengan lampu galvani 1.5 m', unit: 'unit', price: 260, stock: 12, min: 4, categories: ['LAMPU_LANTERN'], use: 1, supplier: 'Besi Galvani Sdn Bhd (contoh)' },
+  { sku: 'LJ-KBL4', name: 'Kabel 2C 4mm²', unit: 'meter', price: 6.5, stock: 1500, min: 300, categories: ['LAMPU_KABEL'], use: 15, supplier: 'Kabel Nusantara (contoh)' },
+  { sku: 'LJ-FUS6', name: 'Fius 6A + pemegang', unit: 'set', price: 12, stock: 100, min: 30, categories: ['LAMPU_KABEL'], use: 1, supplier: 'Elektrik Maju (contoh)' },
+  { sku: 'TG-CAT5', name: 'Cat tiang (5 liter)', unit: 'tin', price: 145, stock: 60, min: 15, categories: ['TIANG_NOMBOR'], use: 1, supplier: 'Cat Warna (contoh)' },
+  { sku: 'TG-NOM', name: 'Pelekat nombor tiang', unit: 'set', price: 8, stock: 400, min: 100, categories: ['TIANG_NOMBOR'], use: 1, supplier: 'Cetak Pantas (contoh)' },
+  { sku: 'TG-STAY', name: 'Set stay wire', unit: 'set', price: 160, stock: 40, min: 10, categories: ['TIANG_CONDONG'], use: 1, supplier: 'Besi Galvani Sdn Bhd (contoh)' },
+  { sku: 'TG-K9', name: 'Tiang konkrit 9 m', unit: 'unit', price: 1450, stock: 40, min: 5, categories: ['TIANG_REPUT'], use: 1, supplier: 'Konkrit Utama (contoh)' },
+  { sku: 'TG-CLIP', name: 'Klip penggantung ABC', unit: 'unit', price: 22, stock: 200, min: 50, categories: ['PENGALIR_MIDSPAN'], use: 2, supplier: 'Kabel Nusantara (contoh)' },
+  { sku: 'TG-ABC95', name: 'Kabel ABC 3x95+70 mm²', unit: 'meter', price: 28, stock: 1200, min: 200, categories: ['PENGALIR_MIDSPAN'], use: 40, supplier: 'Kabel Nusantara (contoh)' },
+  { sku: 'TG-RENTIS', name: 'Set mata & rantai gergaji', unit: 'set', price: 85, stock: 25, min: 8, categories: ['PENGALIR_KAWASAN'], use: 1, supplier: 'Alat Kebun (contoh)' },
+  { sku: 'UM-PEMBERSIH', name: 'Pengikis & pembersih iklan', unit: 'pek', price: 15, stock: 50, min: 10, categories: ['IKLAN_HARAM', 'LAIN'], use: 1, supplier: 'Cetak Pantas (contoh)' },
+];

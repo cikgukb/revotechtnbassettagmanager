@@ -195,6 +195,7 @@ const PERM_LABEL: Record<keyof typeof PERMS, string> = {
   'defect.assign': 'Agih tugasan kepada team', 'defect.work': 'Mula & siapkan senggaraan', 'defect.verify': 'Sahkan / tolak kerja siap', 'photo.upload': 'Muat naik gambar',
   'photo.delete': 'Padam gambar', 'data.import': 'Import CSV / Excel', 'data.export': 'Eksport CSV', 'master.manage': 'Urus team & pencawang',
   'user.manage': 'Urus pengguna, role & zon', 'audit.view': 'Lihat audit log', 'sample.manage': 'Jana / padam data contoh',
+  'stock.request': 'Mohon alat ganti untuk defect', 'stock.approve': 'Lulus / tolak permohonan alat ganti', 'product.manage': 'Urus katalog, terima & laras stok',
 };
 
 function RoleMatrix() {

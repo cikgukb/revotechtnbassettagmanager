@@ -15,6 +15,7 @@ import { Link, navigate } from '../router';
 import { useApp, useFetch } from '../store';
 import { Badge, Button, Empty, ErrorNote, Icon, type IconName, Loading, Modal, Tabs, useToast } from '../ui';
 import DefectActions from './DefectActions';
+import DefectMaterials from './Materials';
 import PhotoInput from './PhotoInput';
 import PoleForm from './PoleForm';
 import RondaanForm from './RondaanForm';
@@ -42,6 +43,9 @@ const STAGE_STYLE: Record<Stage, { icon: IconName; color: string }> = {
   DISAHKAN: { icon: 'shield', color: '#22c55e' },
   DITOLAK: { icon: 'x', color: '#dc2626' },
   KEMASKINI: { icon: 'edit', color: '#64748b' },
+  BAHAN_MOHON: { icon: 'tool', color: '#a855f7' },
+  BAHAN_LULUS: { icon: 'check', color: '#7c3aed' },
+  BAHAN_TOLAK: { icon: 'x', color: '#9333ea' },
 };
 
 export default function PoleProfile({ id, onClose, page = false }: { id: number; onClose?: () => void; page?: boolean }) {
@@ -184,6 +188,7 @@ export default function PoleProfile({ id, onClose, page = false }: { id: number;
                   {d.verified_at && <div className="col-span-2">Disahkan: <span className="text-slate-700">{fmtDateTime(d.verified_at)} ({d.verified_by_name ?? '-'})</span></div>}
                 </dl>
                 <PhotoStrip photos={photos.filter((p) => p.defect_id === d.id)} onZoom={setZoom} />
+                <DefectMaterials defect={d} requests={data.materials ?? []} />
                 <div className="mt-2"><DefectActions defect={d} /></div>
               </div>
             ))}

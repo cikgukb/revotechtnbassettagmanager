@@ -122,6 +122,51 @@ test('layer lampu jalan: togol, kesan cahaya, klik lampu buka profil lampu', asy
   await expect(page.getByTestId('lamp-section')).toContainText('Lampu padam');
 });
 
+test('alat ganti: operator mohon bahan dari profil, admin lulus di halaman Alat Ganti', async ({ browser, playwright }) => {
+  // Defect baharu pada tiang team ALPHA (dicipta melalui API supaya ujian bebas dari data contoh).
+  const op = await apiAs(playwright, 'op.alpha');
+  const sub = (await (await op.get('/api/meta')).json()).substations[0];
+  const no = `ALAT ${Date.now().toString(36)}`;
+  const pole = (await (await op.post('/api/poles', { data: { substation_id: sub.id, no_tiang_rondaan: no, lat: 3.0331, lng: 101.5331 } })).json()).id;
+  await op.post(`/api/poles/${pole}/rondaan`, { data: { defects: [{ category: 'TIANG_NOMBOR' }] } });
+
+  const opCtx = await browser.newContext();
+  const page = await opCtx.newPage();
+  await stubTiles(page);
+  await uiLogin(page, 'op.alpha');
+  await page.waitForSelector('[data-testid=map] canvas');
+  await page.goto(`/tiang/${pole}`);
+  await page.getByRole('tab', { name: /Defect/ }).click();
+  await page.getByTestId('material-request').click();
+  // Produk yang sesuai dengan defect "Nombor Pudar" dicadangkan dahulu.
+  await expect(page.getByTestId('product-option').first()).toContainText('Dicadang');
+  await page.getByTestId('qty-TG-NOM').fill('2');
+  await page.getByTestId('material-submit').click();
+  await expect(page.getByTestId('defect-materials')).toContainText('Menunggu kelulusan');
+  // Operator tiada butang lulus.
+  await expect(page.getByTestId('material-approve')).toHaveCount(0);
+  await opCtx.close();
+
+  const adminCtx = await browser.newContext();
+  const admin = await adminCtx.newPage();
+  await stubTiles(admin);
+  await uiLogin(admin, 'admin.sa');
+  await admin.waitForSelector('[data-testid=map] canvas');
+  await admin.goto('/stok');
+  await expect(admin.getByTestId('products-table')).toContainText('TG-NOM');
+  const before = await (await (await apiAs(playwright, 'viewer.sa')).get('/api/stock/products?q=TG-NOM')).json();
+  await admin.getByRole('tab', { name: /Permohonan/ }).click();
+  const line = admin.getByTestId('material-line').filter({ hasText: no });
+  await expect(line).toContainText('Pelekat nombor tiang');
+  await line.getByTestId('material-approve').click();
+  await expect(admin.getByText('Bahan diluluskan dan stok ditolak')).toBeVisible();
+  const after = await (await (await apiAs(playwright, 'viewer.sa')).get('/api/stock/products?q=TG-NOM')).json();
+  expect(after.rows[0].stock).toBe(before.rows[0].stock - 2);
+  await admin.getByRole('tab', { name: /Pergerakan/ }).click();
+  await expect(admin.getByTestId('moves-table')).toContainText('Keluar (permohonan)');
+  await adminCtx.close();
+});
+
 test('operator di telefon: daftar tiang dengan GPS, rondaan dengan defect dan gambar', async ({ browser, playwright }) => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, geolocation: { latitude: 3.0277, longitude: 101.5355 }, permissions: ['geolocation'] });
   const page = await ctx.newPage();

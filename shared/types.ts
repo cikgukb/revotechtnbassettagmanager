@@ -105,7 +105,7 @@ export type Severity = (typeof SEVERITIES)[number];
 export const SEVERITY_LABEL: Record<Severity, string> = { rendah: 'Rendah', sederhana: 'Sederhana', tinggi: 'Tinggi' };
 
 // Peristiwa dalam log kitar hayat.
-export const STAGES = ['DAFTAR', 'RONDAAN', 'DEFECT', 'AGIH', 'SEDANG', 'SELESAI', 'DISAHKAN', 'DITOLAK', 'KEMASKINI'] as const;
+export const STAGES = ['DAFTAR', 'RONDAAN', 'DEFECT', 'AGIH', 'SEDANG', 'SELESAI', 'DISAHKAN', 'DITOLAK', 'KEMASKINI', 'BAHAN_MOHON', 'BAHAN_LULUS', 'BAHAN_TOLAK'] as const;
 export type Stage = (typeof STAGES)[number];
 export const STAGE_LABEL: Record<Stage, string> = {
   DAFTAR: 'Aset didaftar & ditag',
@@ -117,6 +117,9 @@ export const STAGE_LABEL: Record<Stage, string> = {
   DISAHKAN: 'Disahkan admin',
   DITOLAK: 'Ditolak, perlu dibaiki semula',
   KEMASKINI: 'Maklumat dikemas kini',
+  BAHAN_MOHON: 'Bahan dimohon',
+  BAHAN_LULUS: 'Bahan diluluskan & dikeluarkan',
+  BAHAN_TOLAK: 'Permohonan bahan ditolak',
 };
 
 // Enam langkah utama pada "stepper" profil tiang.
@@ -159,6 +162,10 @@ export const PERMS = {
   'user.manage': ['super_admin'],
   'audit.view': ['super_admin'],
   'sample.manage': ['super_admin'],
+  // Alat ganti & stok
+  'stock.request': ['super_admin', 'admin', 'operator'],
+  'stock.approve': ['super_admin', 'admin'],
+  'product.manage': ['super_admin', 'admin'],
 } as const satisfies Record<string, readonly Role[]>;
 export type Perm = keyof typeof PERMS;
 export const can = (role: Role | undefined | null, perm: Perm): boolean =>
@@ -239,6 +246,37 @@ export interface PoleProfile {
   photos: PhotoRow[];
   /** Lampu jalan yang dipasang pada tiang ini (kosong untuk lampu). */
   lamps: AttachedLamp[];
+  /** Permohonan bahan / alat ganti untuk defect aset ini. */
+  materials: MaterialRequestRow[];
+}
+
+// ---- Alat ganti & stok ----
+export const REQUEST_STATUS = ['mohon', 'lulus', 'ditolak', 'batal'] as const;
+export type RequestStatus = (typeof REQUEST_STATUS)[number];
+export const REQUEST_STATUS_LABEL: Record<RequestStatus, string> = { mohon: 'Menunggu kelulusan', lulus: 'Diluluskan', ditolak: 'Ditolak', batal: 'Dibatalkan' };
+export const REQUEST_STATUS_COLOR: Record<RequestStatus, string> = { mohon: '#f59e0b', lulus: '#22c55e', ditolak: '#ef4444', batal: '#94a3b8' };
+export const PRODUCT_UNITS = ['unit', 'set', 'meter', 'liter', 'tin', 'pek', 'kg', 'roll'] as const;
+export const MOVE_KIND_LABEL = { terima: 'Terima (pembelian)', keluar: 'Keluar (permohonan)', laras: 'Pelarasan' } as const;
+export type MoveKind = keyof typeof MOVE_KIND_LABEL;
+
+export interface ProductRow {
+  id: number; zone_id: number; zone_name?: string; sku: string; name: string; unit: string; unit_price: number;
+  stock: number; min_stock: number; categories: DefectCategory[]; supplier: string | null; active: number;
+  /** Bilangan dalam permohonan yang menunggu kelulusan. */
+  reserved: number;
+}
+
+export interface MaterialRequestRow {
+  id: number; zone_id: number; defect_id: number; pole_id: number; product_id: number; qty: number; unit_price: number | null;
+  status: RequestStatus; note: string | null; requested_by: number | null; requested_by_name: string | null; requested_at: string;
+  decided_by_name: string | null; decided_at: string | null; decision_note: string | null;
+  product_name: string; sku: string; unit: string; catalog_price: number; stock: number;
+  category: DefectCategory; no_tiang_rondaan: string; asset_kind: AssetKind; assigned_team_id: number | null;
+}
+
+export interface StockMoveRow {
+  id: number; product_id: number; delta: number; kind: MoveKind; request_id: number | null; unit_price: number | null;
+  ref: string | null; note: string | null; actor_name: string | null; at: string; sku: string; product_name: string; unit: string;
 }
 
 export interface UserRow {
@@ -264,5 +302,6 @@ export interface Stats {
   teams: { team_id: number | null; team_name: string; poles: number; dironda: number; open_defects: number; closed_defects: number }[];
   substations: { id: number; name: string; code: string; poles: number; problem: number; dironda: number }[];
   daily: { day: string; rondaan: number; siap: number }[];
+  stock: { pending: number; low: number; cost_30d: number; products: number };
   recent: StageEvent[];
 }
