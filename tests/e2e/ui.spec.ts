@@ -31,10 +31,23 @@ test('panel peta boleh dilipat tanpa hilang tapisan dan peta boleh diputar 360°
   await expect(page.getByTestId('filter-problem')).toHaveAttribute('aria-pressed', 'true');
   const north = button('Kembali ke utara');
   await north.click();
+  await expect(north).toHaveText('0°');
+  await page.evaluate(() => {
+    const w = window as any;
+    w.angles = [];
+    w.__poleMap.map.on('rotate', () => w.angles.push(w.__poleMap.map.getBearing()));
+  });
   for (let i = 1; i <= 12; i++) {
     await button('Putar kanan 30°').click();
     await expect(north).toHaveText((30 * i) % 360 + '°');
   }
+  expect(await page.evaluate(() => (window as any).angles.some((a: number) => a > 1 && a < 29))).toBe(true);
+  await button('Putar kanan 30°').evaluate((el) => {
+    for (let i = 0; i < 9; i++) (el as HTMLButtonElement).click();
+  });
+  await expect(north).toHaveText('270°');
+  await north.click();
+  await expect(north).toHaveText('0°');
   await page.setViewportSize({ width: 320, height: 680 });
   await button('Kecilkan carian dan tapisan').click();
   await button('Putar kiri 30°').click();

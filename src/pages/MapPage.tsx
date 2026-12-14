@@ -103,10 +103,7 @@ export default function MapPage() {
   const toggleKind = (i: number) => setKinds((s) => flip(s, i));
   const canAdd = can(user?.role, 'pole.create');
   const panelLabel = collapsed ? 'Buka carian dan tapisan' : 'Kecilkan carian dan tapisan';
-  const turn = (degrees: number) => {
-    const map = mapRef.current?.map;
-    if (map) map.rotateTo(degrees === 0 ? 0 : map.getBearing() + degrees, { duration: 0 });
-  };
+  const turn = (degrees: number) => mapRef.current?.turn(degrees);
   const startAdd = (kind: AssetKind) => {
     const c = mapRef.current?.getCenter();
     if (c) setAdding({ ...c, kind });

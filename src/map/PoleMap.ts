@@ -43,6 +43,8 @@ export class PoleMap {
   private fitted = false;
   private pulse: ReturnType<typeof setInterval> | null = null;
   private zoomTimer: ReturnType<typeof setTimeout> | null = null;
+  private turnTarget: number | null = null;
+  private queuedTurn = 0;
   private hover = new Popup({ closeButton: false, closeOnClick: false, offset: 14, className: 'pole-hover' });
   private hoverId: number | null = null;
 
@@ -87,6 +89,14 @@ export class PoleMap {
       this.render();
     });
     map.on('moveend', () => this.build3d());
+    map.on('rotateend', () => {
+      const target = this.turnTarget;
+      const remaining = this.queuedTurn;
+      this.turnTarget = null;
+      this.queuedTurn = 0;
+      // A drag or another camera action can interrupt a button rotation.
+      if (target !== null && remaining && Math.abs(this.angleTo(target)) < 0.01) this.turn(remaining);
+    });
     map.on('zoom', () => {
       if (this.zoomTimer) return;
       this.zoomTimer = setTimeout(() => {
@@ -396,6 +406,33 @@ export class PoleMap {
   setBuildings(on: boolean) {
     if (!this.ready) return void this.map.once('style.load', () => this.setBuildings(on));
     this.map.setLayoutProperty('buildings-3d', 'visibility', on ? 'visible' : 'none');
+  }
+
+  private angleTo(target: number) {
+    const delta = target - this.map.getBearing();
+    return ((delta % 360 + 540) % 360) - 180;
+  }
+
+  turn(degrees: number) {
+    const target = this.turnTarget;
+    if (target === null) this.map.stop();
+    const pending = target === null ? 0 : this.angleTo(target) + this.queuedTurn;
+    const distance = degrees === 0 ? this.angleTo(0) : pending + degrees;
+    // MapLibre takes the shortest arc. Split long runs to keep the requested direction.
+    const arc = Math.max(-150, Math.min(150, distance));
+    if (Math.abs(arc) < 0.001) {
+      this.queuedTurn = 0;
+      this.map.stop();
+      return;
+    }
+    this.queuedTurn = distance - arc;
+    this.turnTarget = this.map.getBearing() + arc;
+    this.map.easeTo({
+      bearing: this.turnTarget,
+      easeId: 'map-turn',
+      duration: Math.min(950, 300 + Math.abs(arc) * 8),
+      easing: target === null ? (t) => t * t * (3 - 2 * t) : (t) => 1 - (1 - t) ** 2,
+    });
   }
 
   set3d(on: boolean) {
