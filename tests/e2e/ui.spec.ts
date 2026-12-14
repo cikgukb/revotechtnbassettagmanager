@@ -16,6 +16,35 @@ test('log masuk salah ditolak; betul masuk ke peta', async ({ page }) => {
   await expect(page.getByTestId('pole-total')).toContainText('tiang');
 });
 
+test('panel peta boleh dilipat tanpa hilang tapisan dan peta boleh diputar 360°', async ({ page }) => {
+  await uiLogin(page, 'admin.sa');
+  await waitForMap(page, 1000);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const search = page.getByLabel('Cari tiang atau lampu');
+  await page.getByTestId('filter-problem').click();
+  await search.fill('A');
+  await button('Kecilkan carian dan tapisan').click();
+  await expect(search).toBeHidden();
+  await expect(page.getByTestId('pole-total')).toBeHidden();
+  await button('Buka carian dan tapisan').click();
+  await expect(search).toHaveValue('A');
+  await expect(page.getByTestId('filter-problem')).toHaveAttribute('aria-pressed', 'true');
+  const north = button('Kembali ke utara');
+  await north.click();
+  for (let i = 1; i <= 12; i++) {
+    await button('Putar kanan 30°').click();
+    await expect(north).toHaveText((30 * i) % 360 + '°');
+  }
+  await page.setViewportSize({ width: 320, height: 680 });
+  await button('Kecilkan carian dan tapisan').click();
+  await button('Putar kiri 30°').click();
+  await expect(north).toHaveText('330°');
+  await north.click();
+  await expect(north).toHaveText('0°');
+  await button('Buka carian dan tapisan').click();
+  await expect(search).toBeVisible();
+});
+
 test('peta 3D: kluster, klik tiang buka profil yang betul, tapis bermasalah', async ({ page }) => {
   await uiLogin(page, 'viewer.sa');
   await waitForMap(page, 1000);

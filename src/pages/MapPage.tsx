@@ -32,11 +32,17 @@ export default function MapPage() {
   const [glow, setGlow] = useState(true);
   const [adding, setAdding] = useState<{ lat: number; lng: number; kind: AssetKind } | null>(null);
   const [panel, setPanel] = useState(() => window.innerWidth >= 640);
+  const [collapsed, setCollapsed] = useState(false);
+  const [bearing, setBearing] = useState(0);
 
   useEffect(() => {
     const map = new PoleMap(boxRef.current!, (id) => navigate(id ? `/?tiang=${id}` : '/'));
     mapRef.current = map;
+    const updateBearing = () => setBearing((Math.round(map.map.getBearing()) + 360) % 360);
+    updateBearing();
+    map.map.on('rotate', updateBearing);
     return () => {
+      map.map.off('rotate', updateBearing);
       map.destroy();
       mapRef.current = null;
     };
@@ -96,6 +102,11 @@ export default function MapPage() {
   const toggle = (i: number) => setStatuses((s) => flip(s, i));
   const toggleKind = (i: number) => setKinds((s) => flip(s, i));
   const canAdd = can(user?.role, 'pole.create');
+  const panelLabel = collapsed ? 'Buka carian dan tapisan' : 'Kecilkan carian dan tapisan';
+  const turn = (degrees: number) => {
+    const map = mapRef.current?.map;
+    if (map) map.rotateTo(degrees === 0 ? 0 : map.getBearing() + degrees, { duration: 0 });
+  };
   const startAdd = (kind: AssetKind) => {
     const c = mapRef.current?.getCenter();
     if (c) setAdding({ ...c, kind });
@@ -110,79 +121,102 @@ export default function MapPage() {
         </div>
 
         {/* Panel kiri atas: carian + tapisan (juga berfungsi sebagai petunjuk warna) */}
-        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-col gap-2 p-3 sm:max-w-sm">
-          <SearchBox onPick={(id) => navigate(`/?tiang=${id}`)} />
-          <div className="glass pointer-events-auto rounded-xl p-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-baseline gap-2">
-                <span className="whitespace-nowrap text-sm font-bold" data-testid="pole-total">{rows === null ? 'Memuatkan…' : `${fmtNum(poleTotal)} tiang`}</span>
-                {rows !== null && lampTotal > 0 && <span className="whitespace-nowrap text-sm font-bold text-volt-300" data-testid="lamp-total">· {fmtNum(lampTotal)} lampu</span>}
-                {problem > 0 && <span className="truncate text-xs text-red-300">{fmtNum(problem)} bermasalah</span>}
-                {rows === null && <Spinner size={14} />}
-              </div>
-              <button type="button" onClick={() => setPanel((p) => !p)} aria-expanded={panel} aria-label="Tunjuk atau sorok tapisan" className="rounded-lg p-1 hover:bg-white/10">
-                <Icon name="chevron" size={16} className={panel ? '-rotate-90' : 'rotate-90'} />
-              </button>
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-[11] p-3 sm:max-w-sm">
+          <button
+            type="button"
+            aria-label={panelLabel}
+            title={panelLabel}
+            aria-expanded={!collapsed}
+            aria-controls="map-filters"
+            onClick={() => setCollapsed((value) => !value)}
+            className={`glass pointer-events-auto absolute top-3 flex h-[46px] items-center justify-center gap-1 rounded-xl text-volt-400 hover:bg-navy-800 ${collapsed ? 'left-3 px-3' : 'right-3 w-11'}`}
+          >
+            {collapsed && <Icon name="search" size={18} />}
+            <Icon name="chevron" className={collapsed ? '' : 'rotate-180'} size={18} />
+          </button>
+          <div id="map-filters" hidden={collapsed} className="space-y-2">
+            <div className="pr-[52px]">
+              <SearchBox onPick={(id) => navigate(`/?tiang=${id}`)} />
             </div>
-            {/* Layer aset: tiang TNB dan lampu jalan boleh dihidup/matikan berasingan. */}
-            <div className="mt-2 grid grid-cols-2 gap-1.5" role="group" aria-label="Layer aset">
-              <LayerToggle on={kinds.has(KIND_TIANG)} onClick={() => toggleKind(KIND_TIANG)} label="Tiang" count={poleTotal} swatch={<span className="h-3 w-3 rounded-full bg-white ring-2 ring-white/40" />} data-testid="layer-tiang" />
-              <LayerToggle
-                on={kinds.has(KIND_LAMPU)}
-                onClick={() => toggleKind(KIND_LAMPU)}
-                label="Lampu jalan"
-                count={lampTotal}
-                sub={lampOut > 0 ? `${fmtNum(lampOut)} padam` : undefined}
-                swatch={<span className="h-3 w-3 rotate-45 rounded-[2px] ring-2 ring-navy-950" style={{ backgroundColor: LAMP_COLOR }} />}
-                data-testid="layer-lampu"
-              />
-            </div>
-            <div className="mt-2 flex gap-1.5">
-              <Pill active={showAll} onClick={() => setStatuses(new Set(ALL))}>Semua</Pill>
-              <Pill active={onlyProblem} onClick={() => setStatuses(new Set(onlyProblem ? ALL : PROBLEM))} danger data-testid="filter-problem">
-                Bermasalah sahaja
-              </Pill>
-            </div>
-            {panel && (
-              <>
-                <div className="mt-2 grid grid-cols-1 gap-1">
-                  {POLE_STATUS.map((s, i) => (
-                    <button key={s} type="button" aria-pressed={statuses.has(i)} onClick={() => toggle(i)} className={`flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition ${statuses.has(i) ? 'bg-white/10' : 'opacity-45 hover:opacity-80'}`}>
-                      <span className="flex items-center gap-2">
-                        <span className="h-3 w-3 rounded-full ring-2 ring-white/70" style={{ backgroundColor: POLE_STATUS_COLOR[s] }} />
-                        {POLE_STATUS_LABEL[s]}
-                      </span>
-                      <span className="font-bold tabular-nums">{fmtNum(counts[i])}</span>
-                    </button>
-                  ))}
+            <div className="glass pointer-events-auto max-h-[calc(100dvh-206px)] md:max-h-[calc(100dvh-80px)] overflow-y-auto rounded-xl p-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-baseline gap-2">
+                  <span className="whitespace-nowrap text-sm font-bold" data-testid="pole-total">{rows === null ? 'Memuatkan…' : `${fmtNum(poleTotal)} tiang`}</span>
+                  {rows !== null && lampTotal > 0 && <span className="whitespace-nowrap text-sm font-bold text-volt-300" data-testid="lamp-total">· {fmtNum(lampTotal)} lampu</span>}
+                  {problem > 0 && <span className="truncate text-xs text-red-300">{fmtNum(problem)} bermasalah</span>}
+                  {rows === null && <Spinner size={14} />}
                 </div>
-                {meta.substations.length > 0 && (
-                  <select aria-label="Tapis pencawang" className="mt-2 w-full rounded-lg border border-white/15 bg-navy-900 px-2 py-1.5 text-xs text-white outline-none" value={substation ?? ''} onChange={(e) => setSubstation(e.target.value ? Number(e.target.value) : null)}>
-                    <option value="">Semua pencawang</option>
-                    {meta.substations.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
+                <button type="button" onClick={() => setPanel((p) => !p)} aria-expanded={panel} aria-label="Tunjuk atau sorok tapisan" className="rounded-lg p-1 hover:bg-white/10">
+                  <Icon name="chevron" size={16} className={panel ? '-rotate-90' : 'rotate-90'} />
+                </button>
+              </div>
+              {/* Layer aset: tiang TNB dan lampu jalan boleh dihidup/matikan berasingan. */}
+              <div className="mt-2 grid grid-cols-2 gap-1.5" role="group" aria-label="Layer aset">
+                <LayerToggle on={kinds.has(KIND_TIANG)} onClick={() => toggleKind(KIND_TIANG)} label="Tiang" count={poleTotal} swatch={<span className="h-3 w-3 rounded-full bg-white ring-2 ring-white/40" />} data-testid="layer-tiang" />
+                <LayerToggle
+                  on={kinds.has(KIND_LAMPU)}
+                  onClick={() => toggleKind(KIND_LAMPU)}
+                  label="Lampu jalan"
+                  count={lampTotal}
+                  sub={lampOut > 0 ? `${fmtNum(lampOut)} padam` : undefined}
+                  swatch={<span className="h-3 w-3 rotate-45 rounded-[2px] ring-2 ring-navy-950" style={{ backgroundColor: LAMP_COLOR }} />}
+                  data-testid="layer-lampu"
+                />
+              </div>
+              <div className="mt-2 flex gap-1.5">
+                <Pill active={showAll} onClick={() => setStatuses(new Set(ALL))}>Semua</Pill>
+                <Pill active={onlyProblem} onClick={() => setStatuses(new Set(onlyProblem ? ALL : PROBLEM))} danger data-testid="filter-problem">
+                  Bermasalah sahaja
+                </Pill>
+              </div>
+              {panel && (
+                <>
+                  <div className="mt-2 grid grid-cols-1 gap-1">
+                    {POLE_STATUS.map((s, i) => (
+                      <button key={s} type="button" aria-pressed={statuses.has(i)} onClick={() => toggle(i)} className={`flex items-center justify-between rounded-lg px-2 py-1.5 text-xs transition ${statuses.has(i) ? 'bg-white/10' : 'opacity-45 hover:opacity-80'}`}>
+                        <span className="flex items-center gap-2">
+                          <span className="h-3 w-3 rounded-full ring-2 ring-white/70" style={{ backgroundColor: POLE_STATUS_COLOR[s] }} />
+                          {POLE_STATUS_LABEL[s]}
+                        </span>
+                        <span className="font-bold tabular-nums">{fmtNum(counts[i])}</span>
+                      </button>
                     ))}
-                  </select>
-                )}
-              </>
-            )}
+                  </div>
+                  {meta.substations.length > 0 && (
+                    <select aria-label="Tapis pencawang" className="mt-2 w-full rounded-lg border border-white/15 bg-navy-900 px-2 py-1.5 text-xs text-white outline-none" value={substation ?? ''} onChange={(e) => setSubstation(e.target.value ? Number(e.target.value) : null)}>
+                      <option value="">Semua pencawang</option>
+                      {meta.substations.map((s) => (
+                        <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
+                      ))}
+                    </select>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         </div>
 
         {/* Kawalan paparan */}
-        <div className="absolute bottom-10 right-3 z-10 flex flex-col items-end gap-2 sm:bottom-auto sm:top-3">
-          <div className="glass flex overflow-hidden rounded-xl text-xs font-semibold">
+        <div className="absolute bottom-10 right-3 z-10 grid justify-items-end gap-2 sm:bottom-auto sm:top-3 sm:flex sm:flex-col sm:items-end">
+          <div className="glass col-start-2 row-start-1 flex h-10 overflow-hidden rounded-xl text-xs font-semibold sm:h-auto">
             {(['satelit', 'gelap'] as Basemap[]).map((b) => (
               <button key={b} type="button" aria-pressed={basemap === b} onClick={() => setBasemap(b)} className={`px-3 py-2 capitalize ${basemap === b ? 'bg-volt-400 text-navy-950' : 'hover:bg-white/10'}`}>
                 {b}
               </button>
             ))}
           </div>
-          <div className="glass flex overflow-hidden rounded-xl">
+          <div className="glass col-span-2 row-start-2 flex overflow-hidden rounded-xl">
             <MapBtn icon="cube" label={is3d ? 'Tukar ke pandangan atas (2D)' : 'Tukar ke pandangan 3D'} active={is3d} onClick={() => { setIs3d(!is3d); mapRef.current?.set3d(!is3d); }} />
             <MapBtn icon="building" label="Bangunan 3D" active={buildings} onClick={() => setBuildings((b) => !b)} />
             <MapBtn icon="bulb" label="Kesan cahaya lampu jalan" active={glow && kinds.has(KIND_LAMPU)} onClick={() => setGlow((g) => !g)} testId="toggle-glow" />
             <MapBtn icon="locate" label="Tunjuk semua tiang" onClick={() => mapRef.current?.fitAll()} />
+          </div>
+          <div className="glass col-start-1 row-start-1 flex items-center overflow-hidden rounded-xl" role="group" aria-label="Putaran peta 360°">
+            <MapBtn icon="rotateLeft" label="Putar kiri 30°" onClick={() => turn(-30)} />
+            <button type="button" onClick={() => turn(0)} title="Kembali ke utara" aria-label="Kembali ke utara" className="h-10 w-12 text-sm font-bold tabular-nums text-volt-400 hover:bg-white/10">
+              {bearing}°
+            </button>
+            <MapBtn icon="rotateRight" label="Putar kanan 30°" onClick={() => turn(30)} />
           </div>
         </div>
 
