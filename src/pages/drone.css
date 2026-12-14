@@ -1,0 +1,100 @@
+.drone h3 {
+  font-size: 1rem;
+  font-weight: 700;
+}
+.drone p,
+.drone small {
+  color: #475569;
+  display: block;
+}
+.drone label {
+  font-weight: 500;
+  display: block;
+}
+.drone :is(input:not([type='checkbox']), select) {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  padding: 0.55rem;
+  background: white;
+  margin-top: 4px;
+}
+.drone div > select {
+  width: auto;
+}
+.drone button {
+  background: #11284a;
+  color: white;
+  border-radius: 8px;
+  padding: 0.6rem 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.drone button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.drone button:hover {
+  background: #26508a;
+}
+.drone nav button {
+  background: transparent;
+  color: #475569;
+  border-radius: 0;
+  white-space: nowrap;
+  border-bottom: 3px solid transparent;
+}
+.drone nav button[aria-current='true'] {
+  border-color: #fbbf24;
+  color: #11284a;
+}
+.drone button.mission {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr;
+  gap: 0.7rem;
+  align-items: center;
+  width: 100%;
+  text-align: left;
+  background: white;
+  color: #11284a;
+  padding: 1rem;
+}
+.drone button.mission:hover {
+  background: #f1f5f9;
+}
+.drone table {
+  width: 100%;
+  font-size: 0.82rem;
+  text-align: left;
+}
+.drone td,
+.drone th {
+  padding: 0.65rem;
+  border-bottom: 1px solid #e2e8f0;
+  vertical-align: top;
+}
+.drone th {
+  background: #f1f5f9;
+}
+@media (max-width: 700px) {
+  .drone button.mission {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media print {
+  .drone table {
+    font-size: 9pt;
+  }
+  .drone td,
+  .drone th {
+    padding: 4px;
+  }
+  .drone tr {
+    break-inside: avoid;
+  }
+  .drone .card {
+    break-inside: auto;
+  }
+}

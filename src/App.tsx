@@ -8,6 +8,7 @@ import PasswordPage from './pages/Password';
 
 const MapPage = lazy(() => import('./pages/MapPage'));
 const DashboardPage = lazy(() => import('./pages/Dashboard'));
+const DronePage = lazy(() => import('./pages/Drone'));
 const PolesPage = lazy(() => import('./pages/Poles'));
 const TasksPage = lazy(() => import('./pages/Tasks'));
 const PurchasesPage = lazy(() => import('./pages/Purchases'));
@@ -52,6 +53,7 @@ function Shell() {
     { to: '/lakaran', label: 'Lakaran PE', icon: 'map', show: true },
     { to: '/pembelian', label: 'Pembelian Part', icon: 'cart', show: true },
     { to: '/pengguna', label: 'Pengguna & Tetapan', icon: 'users', show: can(role, 'user.manage') },
+    { to: '/drone', label: 'Pemeriksaan Drone', icon: 'cube', show: true },
     { to: '/audit', label: 'Audit Log', icon: 'shield', show: can(role, 'audit.view') },
   ].filter((n) => n.show) as NavItem[];
   const active = (to: string) => (to === '/' ? path === '/' : path.startsWith(to));
@@ -60,6 +62,7 @@ function Shell() {
   let m: Record<string, string> | null;
   if (path === '/') page = <MapPage />;
   else if (path === '/dashboard') page = <DashboardPage />;
+  else if (path === '/drone') page = <DronePage />;
   else if (path === '/tiang') page = <PolesPage />;
   else if ((m = matchPath('/tiang/:id', path))) page = <ProfilePage id={Number(m.id)} />;
   else if ((m = matchPath('/t/:code', path))) page = <ProfilePage tag={m.code} />;
@@ -98,7 +101,7 @@ function Shell() {
             <div className="text-[11px] text-slate-400">Asset Tag Manager</div>
           </div>
         </div>
-        <nav className="flex-1 space-y-1 px-3 py-2">
+        <nav className="flex-1 overflow-y-auto space-y-1 px-3 py-2">
           {nav.map((n) => (
             <Link key={n.to} to={n.to} aria-current={active(n.to) ? 'page' : undefined} className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${active(n.to) ? 'bg-white/10 text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`}>
               <Icon name={n.icon} className={active(n.to) ? 'text-volt-400' : ''} />
@@ -138,7 +141,7 @@ function Shell() {
         <div className="fixed inset-0 z-50 md:hidden" onClick={() => setMenu(false)}>
           <div className="absolute inset-0 bg-navy-950/60" />
           <div className="anim-slide absolute inset-y-0 right-0 flex w-64 flex-col bg-navy-950" onClick={(e) => e.stopPropagation()}>
-            <nav className="flex-1 space-y-1 p-3">
+            <nav className="flex-1 overflow-y-auto space-y-1 p-3">
               {nav.map((n) => (
                 <Link key={n.to} to={n.to} className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-medium ${active(n.to) ? 'bg-white/10 text-white' : 'text-slate-300'}`}>
                   <Icon name={n.icon} /> {n.label}

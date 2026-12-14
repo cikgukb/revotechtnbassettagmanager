@@ -23,7 +23,7 @@ import PhotoInput from './PhotoInput';
 import PoleForm from './PoleForm';
 import RondaanForm from './RondaanForm';
 
-type Tab = 'biodata' | 'stages' | 'defect' | 'part' | 'gambar' | 'qr';
+type Tab = 'biodata' | 'stages' | 'defect' | 'part' | 'gambar' | 'drone' | 'qr';
 
 function canWrite(u: SessionUser | null | undefined, p: PoleRow) {
   if (!u) return false;
@@ -173,6 +173,7 @@ export default function PoleProfile({ id, onClose, page = false }: { id: number;
             { id: 'defect', label: 'Defect', count: open.length },
             { id: 'part', label: 'Part', count: purchases.filter((p) => PURCHASE_PENDING.includes(p.status)).length },
             { id: 'gambar', label: 'Gambar', count: photos.length },
+            { id: 'drone', label: 'Drone' },
             { id: 'qr', label: 'Tag QR' },
           ]}
         />
@@ -242,6 +243,7 @@ export default function PoleProfile({ id, onClose, page = false }: { id: number;
           </div>
         )}
         {tab === 'gambar' && <Gallery pole={pole} photos={photos} canUpload={write && can(user?.role, 'photo.upload')} canDelete={can(user?.role, 'photo.delete')} onZoom={setZoom} />}
+        {tab === 'drone' && <DroneHistory key={id} id={id} />}
         {tab === 'qr' && <TagQr pole={pole} />}
       </div>
 
@@ -274,6 +276,21 @@ export default function PoleProfile({ id, onClose, page = false }: { id: number;
       )}
     </div>
   );
+}
+
+function DroneHistory({ id }: { id: number }) {
+  const [rows, setRows] = useState<{ id: number; zone_id: number; area: string; flight_at: string; inspected: number }[]>([]);
+  const [message, setMessage] = useState('Memuatkan…');
+  useEffect(() => {
+    api.get<typeof rows>('/drone/history/' + id).then(data => {
+      setRows(data);
+      setMessage('Belum ada misi drone.');
+    }).catch(e => setMessage(e.message));
+  }, [id]);
+  return <div className="space-y-2 p-3 text-sm">{rows.length ? rows.map(row =>
+    <Link key={row.id} className="card block p-3" to={`/drone?zone=${row.zone_id}&mission=${row.id}`}>
+      <strong>{row.area}</strong> · {new Date(row.flight_at).toLocaleDateString('ms-MY')} · {row.inspected ? 'Diperiksa' : 'Dirancang'}
+    </Link>) : message}</div>;
 }
 
 function Biodata({ pole, lamps }: { pole: PoleRow; lamps: AttachedLamp[] }) {

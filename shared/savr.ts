@@ -97,6 +97,8 @@ export const DEFECT_COLUMNS: Record<DefectCategory, string> = {
   LAMPU_LANTERN: 'LAMPU - Lantern/Lengan Rosak',
   LAMPU_KABEL: 'LAMPU - Kabel/Pendawaian',
   LAIN: 'LAIN-LAIN',
+  TIANG_PATAH: 'TIANG - Patah',
+  SUHU: 'Anomali Suhu',
 };
 /** Tajuk lajur defect untuk satu jenis aset, ikut susunan kategori. */
 export const defectHeadersFor = (kind: AssetKind) => categoriesFor(kind).map((c) => DEFECT_COLUMNS[c]);

@@ -4,6 +4,8 @@ import { can, type Perm, type Role, type SessionUser } from '../shared/types';
 import { sha256Hex } from '../shared/password';
 
 export interface Env {
+  DRONE_QUEUE?: Queue<number>;
+  DRONE_AI_TOKEN?: string;
   DB: D1Database;
   PHOTOS: R2Bucket;
   ASSETS: Fetcher;

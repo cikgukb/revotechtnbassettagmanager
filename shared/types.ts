@@ -79,9 +79,13 @@ export const DEFECT_CATEGORIES = [
   'LAMPU_LANTERN',
   'LAMPU_KABEL',
   'LAIN',
+  'TIANG_PATAH',
+  'SUHU',
 ] as const;
 export type DefectCategory = (typeof DEFECT_CATEGORIES)[number];
 export const DEFECT_CATEGORY_INFO: Record<DefectCategory, { label: string; task: TaskType; kinds: readonly AssetKind[] }> = {
+  TIANG_PATAH: { label: 'Tiang: Patah', task: 'T1', kinds: ['tiang', 'lampu'] },
+  SUHU: { label: 'Anomali suhu', task: 'T2', kinds: ['tiang', 'lampu'] },
   TIANG_REPUT: { label: 'Tiang: Reput/Retak', task: 'T1', kinds: ['tiang', 'lampu'] },
   TIANG_CONDONG: { label: 'Tiang: Condong', task: 'T1', kinds: ['tiang', 'lampu'] },
   TIANG_NOMBOR: { label: 'Tiang: Nombor Pudar', task: 'CAT', kinds: ['tiang'] },

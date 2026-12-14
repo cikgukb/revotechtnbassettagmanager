@@ -144,15 +144,15 @@ describe('lampu jalan', () => {
     const tiang = categoriesFor('tiang');
     const lampu = categoriesFor('lampu');
     expect(tiang).not.toContain('LAMPU_PADAM');
-    expect(tiang).toEqual(['TIANG_REPUT', 'TIANG_CONDONG', 'TIANG_NOMBOR', 'PENGALIR_MIDSPAN', 'PENGALIR_KAWASAN', 'IKLAN_HARAM', 'LAIN']);
+    expect(tiang).toEqual(['TIANG_REPUT', 'TIANG_CONDONG', 'TIANG_NOMBOR', 'PENGALIR_MIDSPAN', 'PENGALIR_KAWASAN', 'IKLAN_HARAM', 'LAIN', 'TIANG_PATAH', 'SUHU']);
     expect(lampu).toEqual(expect.arrayContaining(['LAMPU_PADAM', 'LAMPU_SIANG', 'LAMPU_LANTERN', 'LAMPU_KABEL', 'LAIN']));
     expect(lampu).not.toContain('PENGALIR_MIDSPAN');
     expect(new Set([...tiang, ...lampu])).toEqual(new Set(DEFECT_CATEGORIES));
     expect(defectTask('TIANG_CONDONG', 'tiang')).toBe('T1');
     expect(defectTask('TIANG_CONDONG', 'lampu')).toBe('LAMPU');
     expect(defectTask('LAMPU_PADAM', 'lampu')).toBe('LAMPU');
-    // Format eksport tiang tidak berubah (keserasian dengan fail SAVR sedia ada).
-    expect(defectHeadersFor('tiang')).toEqual(['TIANG - Reput/Retak', 'TIANG - Condong', 'TIANG - Nombor Pudar', 'PENGALIR - Mid-Span', 'PENGALIR - Kawasan', 'IKLAN HARAM', 'LAIN-LAIN']);
+    // Lajur baharu mengikut lajur SAVR sedia ada.
+    expect(defectHeadersFor('tiang')).toEqual(['TIANG - Reput/Retak', 'TIANG - Condong', 'TIANG - Nombor Pudar', 'PENGALIR - Mid-Span', 'PENGALIR - Kawasan', 'IKLAN HARAM', 'LAIN-LAIN', 'TIANG - Patah', 'Anomali Suhu']);
   });
 
   it('baris import lampu: atribut lampu, tiang hos dan defect lampu dibaca; defect tiang diabaikan', () => {

@@ -20,5 +20,9 @@
   "r2_buckets": [
     { "binding": "PHOTOS", "bucket_name": "revotech-asset-tag-photos" }
   ],
+  "queues": {
+    "producers": [{ "binding": "DRONE_QUEUE", "queue": "revotech-drone-analysis" }],
+    "consumers": [{ "queue": "revotech-drone-analysis", "max_batch_size": 5, "max_batch_timeout": 2 }]
+  },
   "observability": { "enabled": true }
 }

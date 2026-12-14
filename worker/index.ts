@@ -7,6 +7,8 @@ import defects from './routes/defects';
 import photos from './routes/photos';
 import poles from './routes/poles';
 import stock from './routes/stock';
+import drone from './routes/drone';
+import { processor, dispatch } from './drone-ai';
 import purchases, { parts } from './routes/purchases';
 
 const app = new Hono<AppEnv>();
@@ -31,10 +33,12 @@ app.get('/api/health', async (c) => {
 });
 
 app.route('/api/auth', auth);
+app.route('/api/drone-processor', processor);
 
 // Semua laluan di bawah ini memerlukan sesi yang sah.
 app.use('/api/*', requireAuth);
 app.route('/api/poles', poles);
+app.route('/api/drone', drone);
 app.route('/api/defects', defects);
 app.route('/api/photos', photos);
 app.route('/api/parts', parts);
@@ -46,4 +50,4 @@ app.route('/api', data);
 app.all('/api/*', (c) => c.json({ error: 'not_found', message: 'Laluan tidak dijumpai' }, 404));
 app.all('*', (c) => c.env.ASSETS.fetch(c.req.raw));
 
-export default app;
+export default Object.assign(app, { queue: dispatch });
